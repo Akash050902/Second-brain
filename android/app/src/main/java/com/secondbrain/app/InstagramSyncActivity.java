@@ -170,6 +170,7 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "      window.SecondBrainBridge.onStatus('Open instagram.com first');" +
             "      return;" +
             "    }" +
+            "    const safeHttp = (u) => (typeof u === 'string' && /^https?:\\/\\//i.test(u.trim())) ? u.trim() : null;" +
             "    const map = window.__secondBrainIgMap instanceof Map ? window.__secondBrainIgMap : new Map();" +
             "    window.__secondBrainIgMap = map;" +
             "    const collectDom = () => {" +
@@ -184,7 +185,7 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "            source_platform: 'instagram'," +
             "            url: 'https://www.instagram.com/' + m[1] + '/' + sc + '/'," +
             "            post_type: m[1] === 'reel' ? 'reel' : 'image'," +
-            "            thumbnail_url: img && img.src ? img.src : null," +
+            "            thumbnail_url: safeHttp(img && img.src)," +
             "            status: 'captured'" +
             "          });" +
             "        }" +
@@ -204,33 +205,35 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "      const items = Array.isArray(json.items) ? json.items : [];" +
             "      for (const entry of items) {" +
             "        const m = entry.media || entry;" +
-            "        if (!m || !m.code) continue;" +
+            "        if (!m || !m.code || !/^[A-Za-z0-9_-]+$/.test(String(m.code))) continue;" +
             "        const isCarousel = Array.isArray(m.carousel_media) && m.carousel_media.length > 1;" +
             "        const isVideo = m.media_type === 2 || Boolean(m.video_versions && m.video_versions.length);" +
             "        const postType = isCarousel ? 'carousel' : (isVideo ? 'reel' : 'image');" +
-            "        const thumb = m.image_versions2?.candidates?.[0]?.url || m.carousel_media?.[0]?.image_versions2?.candidates?.[0]?.url || null;" +
+            "        const thumb = safeHttp(m.image_versions2?.candidates?.[0]?.url) || safeHttp(m.carousel_media?.[0]?.image_versions2?.candidates?.[0]?.url);" +
             "        const mediaList = [];" +
             "        if (isCarousel) {" +
-            "          m.carousel_media.forEach((cm, idx) => {" +
-            "            const u = cm?.image_versions2?.candidates?.[0]?.url;" +
+            "          m.carousel_media.slice(0, 30).forEach((cm, idx) => {" +
+            "            const u = safeHttp(cm?.image_versions2?.candidates?.[0]?.url);" +
             "            if (u) mediaList.push({ kind: 'image', source_url: u, position: idx });" +
             "          });" +
             "        } else if (isVideo) {" +
-            "          const vu = m.video_versions?.[0]?.url;" +
+            "          const vu = safeHttp(m.video_versions?.[0]?.url);" +
             "          if (vu) mediaList.push({ kind: 'video', source_url: vu, position: 0 });" +
             "          if (thumb) mediaList.push({ kind: 'thumbnail', source_url: thumb, position: 0 });" +
             "        } else if (thumb) {" +
             "          mediaList.push({ kind: 'image', source_url: thumb, position: 0 });" +
             "        }" +
+            "        const rawAuthor = m.user?.username ? String(m.user.username).slice(0, 95) : null;" +
+            "        const rawCaption = m.caption?.text ? String(m.caption.text).slice(0, 14500) : null;" +
             "        map.set(m.code, {" +
-            "          shortcode: m.code," +
+            "          shortcode: String(m.code)," +
             "          source_platform: 'instagram'," +
             "          url: 'https://www.instagram.com/' + (isVideo ? 'reel' : 'p') + '/' + m.code + '/'," +
             "          post_type: postType," +
-            "          author_handle: m.user?.username || null," +
-            "          caption: m.caption?.text || null," +
+            "          author_handle: rawAuthor," +
+            "          caption: rawCaption," +
             "          thumbnail_url: thumb," +
-            "          media: mediaList.length ? mediaList : undefined," +
+            "          media: mediaList.length ? mediaList.slice(0, 30) : undefined," +
             "          status: 'captured'" +
             "        });" +
             "      }" +

@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/session";
-import { ingestPayloadSchema } from "@/lib/ingest/schema";
-import { ingestPostsBatch } from "@/lib/ingest/service";
+import {
+  ingestPostItemSchema,
+  type IngestPostInput,
+} from "@/lib/ingest/schema";
+import { ingestPostsBatch, type IngestItemError } from "@/lib/ingest/service";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function POST(request: NextRequest) {
@@ -10,30 +13,70 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await request.json().catch(() => null);
-  const validated = ingestPayloadSchema.safeParse(body);
-  if (!validated.success) {
+  const body = (await request.json().catch(() => null)) as
+    | { posts?: unknown[] }
+    | Record<string, unknown>
+    | null;
+
+  const rawItems =
+    body && Array.isArray((body as { posts?: unknown[] }).posts)
+      ? ((body as { posts: unknown[] }).posts).slice(0, 100)
+      : body
+        ? [body]
+        : [];
+
+  if (rawItems.length === 0) {
+    return NextResponse.json(
+      { error: "No posts provided in mobile sync payload." },
+      { status: 400 }
+    );
+  }
+
+  const validItems: IngestPostInput[] = [];
+  const validationErrors: IngestItemError[] = [];
+
+  rawItems.forEach((raw, index) => {
+    const parsed = ingestPostItemSchema.safeParse(raw);
+    if (parsed.success) {
+      validItems.push(parsed.data);
+      return;
+    }
+    const url =
+      raw && typeof raw === "object" && "url" in raw && typeof raw.url === "string"
+        ? raw.url
+        : "";
+    validationErrors.push({
+      index,
+      url,
+      reason: parsed.error.issues
+        .slice(0, 2)
+        .map((issue) => `${issue.path.join(".") || "item"}: ${issue.message}`)
+        .join("; "),
+    });
+  });
+
+  if (validItems.length === 0) {
     return NextResponse.json(
       {
         error: "Mobile sync payload validation failed",
-        issues: validated.error.issues.slice(0, 10).map((issue) => ({
-          path: issue.path.join("."),
-          message: issue.message,
-        })),
+        issues: validationErrors.slice(0, 10),
       },
       { status: 400 }
     );
   }
 
-  const items = "posts" in validated.data ? validated.data.posts : [validated.data];
-
   try {
     const supabase = await createSupabaseServerClient();
-    const result = await ingestPostsBatch(items, "extension", {
+    const result = await ingestPostsBatch(validItems, "extension", {
       supabase,
       userId: user.id,
     });
-    return NextResponse.json(result);
+    return NextResponse.json({
+      ...result,
+      total: rawItems.length,
+      failed: result.failed + validationErrors.length,
+      errors: [...validationErrors, ...result.errors],
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Mobile sync failed" },

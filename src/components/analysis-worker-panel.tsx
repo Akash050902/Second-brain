@@ -80,6 +80,8 @@ export function AnalysisWorkerPanel({
   const [concurrency, setConcurrency] = useState<number>(2);
   const [busy, setBusy] = useState<"sample" | "worker" | "retry" | string | null>(null);
   const [progressNote, setProgressNote] = useState<string | null>(null);
+  const [nativeSyncMsg, setNativeSyncMsg] = useState<string | null>(null);
+  const [nativeSyncing, setNativeSyncing] = useState(false);
   const [lastRun, setLastRun] = useState<WorkerRunSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const isNativeApp = useIsCapacitorNativeApp();
@@ -242,33 +244,57 @@ export function AnalysisWorkerPanel({
   return (
     <div className="space-y-6">
       {isNativeApp ? (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white shrink-0">
-              <Smartphone className="h-4 w-4" />
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 sm:p-5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white shrink-0">
+                <Smartphone className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-900">
+                  Mobile In-App Instagram Sync
+                </h2>
+                <p className="text-xs text-zinc-600">
+                  Open Instagram inside the native WebView to capture your Saved
+                  posts directly.
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-sm font-semibold text-zinc-900">
-                Mobile In-App Instagram Sync
-              </h2>
-              <p className="text-xs text-zinc-600">
-                Open Instagram inside the native WebView to capture your Saved
-                posts directly.
-              </p>
-            </div>
+            <button
+              type="button"
+              disabled={nativeSyncing}
+              onClick={async () => {
+                setNativeSyncing(true);
+                setNativeSyncMsg("Opening Instagram WebView...");
+                try {
+                  const res = await launchNativeInstagramSync({
+                    onProgress: (msg) => setNativeSyncMsg(msg),
+                  });
+                  if (res?.message) {
+                    setNativeSyncMsg(res.message);
+                    setProgressNote(res.message);
+                  }
+                  await refreshJobsState();
+                  router.refresh();
+                } catch (err) {
+                  const msg =
+                    err instanceof Error ? err.message : "Mobile sync failed.";
+                  setNativeSyncMsg(msg);
+                  setError(msg);
+                } finally {
+                  setNativeSyncing(false);
+                }
+              }}
+              className="w-full sm:w-auto rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+            >
+              {nativeSyncing ? "Syncing..." : "Sync Instagram Saves"}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={async () => {
-              const res = await launchNativeInstagramSync();
-              if (res?.message) setProgressNote(res.message);
-              await refreshJobsState();
-              router.refresh();
-            }}
-            className="w-full sm:w-auto rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            Sync Instagram Saves
-          </button>
+          {nativeSyncMsg ? (
+            <p className="text-xs font-medium text-indigo-900">
+              {nativeSyncMsg}
+            </p>
+          ) : null}
         </div>
       ) : (
         <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs text-zinc-600 flex items-start gap-2.5">

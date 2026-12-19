@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Upload,
   FileJson,
@@ -25,7 +26,9 @@ export function ImportUploader() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const router = useRouter();
   const isNativeApp = useIsCapacitorNativeApp();
+  const [nativeSyncing, setNativeSyncing] = useState(false);
   const [nativeSyncMsg, setNativeSyncMsg] = useState<string | null>(null);
 
   // Quick Save URLs state
@@ -161,16 +164,31 @@ export function ImportUploader() {
             </div>
             <button
               type="button"
+              disabled={nativeSyncing}
               onClick={async () => {
-                setNativeSyncMsg(null);
-                const res = await launchNativeInstagramSync();
-                if (res?.message) {
-                  setNativeSyncMsg(res.message);
+                setNativeSyncing(true);
+                setNativeSyncMsg("Opening Instagram WebView...");
+                try {
+                  const res = await launchNativeInstagramSync({
+                    onProgress: (msg) => setNativeSyncMsg(msg),
+                  });
+                  if (res?.message) {
+                    setNativeSyncMsg(res.message);
+                  }
+                  if ((res?.inserted ?? 0) > 0) {
+                    router.refresh();
+                  }
+                } catch (err) {
+                  setNativeSyncMsg(
+                    err instanceof Error ? err.message : "Mobile sync failed."
+                  );
+                } finally {
+                  setNativeSyncing(false);
                 }
               }}
-              className="w-full sm:w-auto rounded-xl bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer"
+              className="w-full sm:w-auto rounded-xl bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
             >
-              Open Instagram WebView Sync
+              {nativeSyncing ? "Syncing..." : "Open Instagram WebView Sync"}
             </button>
           </div>
           {nativeSyncMsg ? (

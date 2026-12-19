@@ -139,6 +139,7 @@ function getNativePlugin(): SecondBrainNativePlugin | null {
 
 export async function launchNativeInstagramSync(options?: {
   pairingToken?: string;
+  onProgress?: (status: string) => void;
 }): Promise<InstagramSyncBridgeResult | null> {
   const plugin = getNativePlugin();
   if (!plugin?.openInstagramSync) {
@@ -152,10 +153,23 @@ export async function launchNativeInstagramSync(options?: {
 
   const serverOrigin =
     typeof window !== "undefined" ? window.location.origin : "";
-  const nativeRes = await plugin.openInstagramSync({
-    serverOrigin,
-    pairingToken: options?.pairingToken,
-  });
+  let nativeRes: InstagramSyncBridgeResult;
+  try {
+    nativeRes = await plugin.openInstagramSync({
+      serverOrigin,
+      pairingToken: options?.pairingToken,
+    });
+  } catch (err) {
+    return {
+      cancelled: false,
+      discovered: 0,
+      failed: 1,
+      message:
+        err instanceof Error
+          ? err.message
+          : "Native Instagram sync returned an error.",
+    };
+  }
 
   const posts = Array.isArray(nativeRes.posts) ? nativeRes.posts : [];
   if (posts.length === 0) {
@@ -166,11 +180,17 @@ export async function launchNativeInstagramSync(options?: {
   let totalInserted = 0;
   let totalDuplicates = 0;
   let totalFailed = 0;
+  const totalBatches = Math.ceil(posts.length / 50);
 
   for (let i = 0; i < posts.length; i += 50) {
+    const batchNum = Math.floor(i / 50) + 1;
+    options?.onProgress?.(
+      `Saving ${posts.length} captured item(s) (batch ${batchNum}/${totalBatches})...`
+    );
     const slice = posts.slice(i, i + 50);
     const res = await fetch("/api/ingest/mobile-sync", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ posts: slice }),
     });
@@ -184,7 +204,9 @@ export async function launchNativeInstagramSync(options?: {
         inserted: totalInserted,
         skipped_duplicates: totalDuplicates,
         failed: totalFailed + slice.length,
-        message: errJson.error ?? "Failed to ingest captured posts.",
+        message:
+          errJson.error ??
+          `Failed to ingest captured posts (HTTP ${res.status}).`,
       };
     }
     const json = (await res.json()) as {
@@ -203,6 +225,6 @@ export async function launchNativeInstagramSync(options?: {
     inserted: totalInserted,
     skipped_duplicates: totalDuplicates,
     failed: totalFailed,
-    message: `Synced ${totalInserted} new item(s) (${totalDuplicates} already saved).`,
+    message: `Synced ${totalInserted} new item(s) (${totalDuplicates} already saved${totalFailed ? `, ${totalFailed} failed` : ""}).`,
   };
 }

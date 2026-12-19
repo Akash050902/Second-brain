@@ -13,7 +13,6 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import org.json.JSONArray;
 
 @CapacitorPlugin(name = "SecondBrainNative")
 public class SecondBrainNativePlugin extends Plugin {
@@ -73,8 +72,8 @@ public class SecondBrainNativePlugin extends Plugin {
         }
 
         try {
-            JSONArray jsonArray = new JSONArray(rawPostsJson);
-            JSArray jsPosts = JSArray.from(jsonArray);
+            // Use JSArray(String) directly; JSArray.from(JSONArray) returns null on Android org.json
+            JSArray jsPosts = new JSArray(rawPostsJson);
             JSObject ret = new JSObject();
             ret.put("cancelled", false);
             ret.put("discovered", jsPosts.length());
