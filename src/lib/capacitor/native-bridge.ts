@@ -26,6 +26,7 @@ export interface InstagramSyncBridgeResult {
   started?: boolean;
   discovered?: number;
   inserted?: number;
+  updated_existing?: number;
   skipped_duplicates?: number;
   failed?: number;
   cancelled?: boolean;
@@ -178,6 +179,7 @@ export async function launchNativeInstagramSync(options?: {
 
   // Send captured posts through the authenticated user session in chunks of 50
   let totalInserted = 0;
+  let totalUpdated = 0;
   let totalDuplicates = 0;
   let totalFailed = 0;
   const totalBatches = Math.ceil(posts.length / 50);
@@ -202,6 +204,7 @@ export async function launchNativeInstagramSync(options?: {
         ...nativeRes,
         discovered: posts.length,
         inserted: totalInserted,
+        updated_existing: totalUpdated,
         skipped_duplicates: totalDuplicates,
         failed: totalFailed + slice.length,
         message:
@@ -211,10 +214,12 @@ export async function launchNativeInstagramSync(options?: {
     }
     const json = (await res.json()) as {
       inserted?: number;
+      updated_existing?: number;
       skipped_duplicates?: number;
       failed?: number;
     };
     totalInserted += json.inserted ?? 0;
+    totalUpdated += json.updated_existing ?? 0;
     totalDuplicates += json.skipped_duplicates ?? 0;
     totalFailed += json.failed ?? 0;
   }
@@ -223,8 +228,9 @@ export async function launchNativeInstagramSync(options?: {
     ...nativeRes,
     discovered: posts.length,
     inserted: totalInserted,
+    updated_existing: totalUpdated,
     skipped_duplicates: totalDuplicates,
     failed: totalFailed,
-    message: `Synced ${totalInserted} new item(s) (${totalDuplicates} already saved${totalFailed ? `, ${totalFailed} failed` : ""}).`,
+    message: `Synced ${totalInserted} new item(s)${totalUpdated ? `, updated ${totalUpdated} existing` : ""} (${totalDuplicates} already saved${totalFailed ? `, ${totalFailed} failed` : ""}).`,
   };
 }

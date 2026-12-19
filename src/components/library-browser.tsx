@@ -1192,6 +1192,10 @@ export function LibraryBrowser({
                           >
                             {primaryCategory}
                           </button>
+                        ) : post.saved_collection ? (
+                          <span className="truncate rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+                            {post.saved_collection}
+                          </span>
                         ) : (
                           <span className="text-[10px] text-zinc-400">
                             {post.post_type ?? "post"}

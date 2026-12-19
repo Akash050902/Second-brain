@@ -17,6 +17,7 @@ export interface IngestItemError {
 export interface IngestResult {
   total: number;
   inserted: number;
+  updated_existing?: number;
   skipped_duplicates: number;
   failed: number;
   errors: IngestItemError[];
@@ -176,7 +177,9 @@ export async function ingestPostsBatch(
   const candidateShortcodes = prepared.map((p) => p.shortcode);
   const { data: existingRows, error: lookupError } = await supabase
     .from("posts")
-    .select("id, shortcode, saved_collection")
+    .select(
+      "id, shortcode, author_handle, caption, posted_at, post_type, saved_collection, status"
+    )
     .eq("user_id", userId)
     .in("shortcode", candidateShortcodes);
 
@@ -186,27 +189,67 @@ export async function ingestPostsBatch(
 
   const existingByShortcode = new Map<
     string,
-    { id: string; saved_collection: string | null }
+    {
+      id: string;
+      author_handle: string | null;
+      caption: string | null;
+      posted_at: string | null;
+      post_type: PostRow["post_type"];
+      saved_collection: string | null;
+      status: PostRow["status"];
+    }
   >();
   for (const r of existingRows ?? []) {
     if (typeof r.shortcode === "string" && r.shortcode.length > 0) {
       existingByShortcode.set(r.shortcode, {
         id: r.id as string,
+        author_handle: (r.author_handle as string | null) ?? null,
+        caption: (r.caption as string | null) ?? null,
+        posted_at: (r.posted_at as string | null) ?? null,
+        post_type: (r.post_type as PostRow["post_type"]) ?? null,
         saved_collection: (r.saved_collection as string | null) ?? null,
+        status: r.status as PostRow["status"],
       });
     }
   }
 
-  const collectionUpdates: Array<{ id: string; saved_collection: string }> = [];
+  const metadataUpdates: Array<{
+    id: string;
+    patch: Record<string, unknown>;
+  }> = [];
 
   const toInsert = prepared.filter((p) => {
     const existing = existingByShortcode.get(p.shortcode);
     if (existing) {
+      const patch: Record<string, unknown> = {};
       if (!existing.saved_collection && p.row.saved_collection) {
-        collectionUpdates.push({
-          id: existing.id,
-          saved_collection: p.row.saved_collection,
-        });
+        patch.saved_collection = p.row.saved_collection;
+      }
+      if (!existing.author_handle && p.row.author_handle) {
+        patch.author_handle = p.row.author_handle;
+      }
+      if (
+        (!existing.caption || existing.caption.trim().length === 0) &&
+        p.row.caption &&
+        p.row.caption.trim().length > 0
+      ) {
+        patch.caption = p.row.caption;
+      }
+      if (!existing.posted_at && p.row.posted_at) {
+        patch.posted_at = p.row.posted_at;
+      }
+      if (!existing.post_type && p.row.post_type) {
+        patch.post_type = p.row.post_type;
+      }
+      if (
+        existing.status === "needs_detail" &&
+        (p.row.author_handle || p.row.caption)
+      ) {
+        patch.status = "captured";
+      }
+
+      if (Object.keys(patch).length > 0) {
+        metadataUpdates.push({ id: existing.id, patch });
       }
       skippedDuplicates += 1;
       return false;
@@ -214,12 +257,16 @@ export async function ingestPostsBatch(
     return true;
   });
 
-  for (const upd of collectionUpdates) {
-    await supabase
+  let updatedExistingCount = 0;
+  for (const upd of metadataUpdates) {
+    const { error: updErr } = await supabase
       .from("posts")
-      .update({ saved_collection: upd.saved_collection })
-      .eq("id", upd.id)
-      .is("saved_collection", null);
+      .update(upd.patch)
+      .eq("user_id", userId)
+      .eq("id", upd.id);
+    if (!updErr) {
+      updatedExistingCount += 1;
+    }
   }
 
   let insertedRows: Array<Pick<PostRow, "id" | "shortcode">> = [];
@@ -302,10 +349,11 @@ export async function ingestPostsBatch(
     user_id: userId,
     source,
     event_type: "ingest_batch",
-    message: `Ingested ${insertedRows.length} new post(s), skipped ${skippedDuplicates} duplicate(s), ${errors.length} failed.`,
+    message: `Ingested ${insertedRows.length} new post(s), updated ${updatedExistingCount} existing, skipped ${skippedDuplicates} duplicate(s), ${errors.length} failed.`,
     details: {
       total: items.length,
       inserted: insertedRows.length,
+      updated_existing: updatedExistingCount,
       skipped_duplicates: skippedDuplicates,
       failed: errors.length,
     },
@@ -314,6 +362,7 @@ export async function ingestPostsBatch(
   return {
     total: items.length,
     inserted: insertedRows.length,
+    updated_existing: updatedExistingCount,
     skipped_duplicates: skippedDuplicates,
     failed: errors.length,
     errors,

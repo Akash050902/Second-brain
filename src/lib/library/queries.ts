@@ -188,7 +188,7 @@ export async function fetchLibraryOverview(
   categories: LibraryCategoryNode[];
 }> {
   const { supabase, userId } = await resolveScopedDb(scope);
-  const limit = Math.min(Math.max(1, filters.limit ?? 120), 500);
+  const limit = Math.min(Math.max(1, filters.limit ?? 250), 500);
   const queryText = filters.q?.trim() ?? "";
 
   // 1. Fetch sidebar counts and categories in parallel

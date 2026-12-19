@@ -162,7 +162,7 @@ public class InstagramSyncActivity extends AppCompatActivity {
     }
 
     private void triggerReadOnlySync() {
-        statusText.setText("Reading Saved posts...");
+        statusText.setText("Reading collections & Saved posts...");
         String js =
             "(async function() {" +
             "  try {" +
@@ -171,79 +171,207 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "      return;" +
             "    }" +
             "    const safeHttp = (u) => (typeof u === 'string' && /^https?:\\/\\//i.test(u.trim())) ? u.trim() : null;" +
+            "    const sleep = (ms) => new Promise(r => setTimeout(r, ms));" +
+            "    const getHeaders = () => {" +
+            "      const h = { 'x-ig-app-id': '936619743392459', 'x-requested-with': 'XMLHttpRequest' };" +
+            "      try {" +
+            "        const cm = document.cookie.match(/(?:^|;\\s*)csrftoken=([^;]+)/);" +
+            "        if (cm && cm[1]) h['x-csrftoken'] = decodeURIComponent(cm[1]);" +
+            "      } catch (_) {}" +
+            "      return h;" +
+            "    };" +
+            "    const pickBest = (list) => {" +
+            "      if (!Array.isArray(list) || !list.length) return null;" +
+            "      const sorted = [...list].sort((a, b) => ((b && b.width) || 0) - ((a && a.width) || 0));" +
+            "      for (const c of sorted) { const u = safeHttp(c && c.url); if (u) return u; }" +
+            "      return null;" +
+            "    };" +
+            "    const detectCurrentCollection = () => {" +
+            "      try {" +
+            "        const parts = location.pathname.split('/').filter(Boolean);" +
+            "        const idx = parts.indexOf('saved');" +
+            "        if (idx === -1) return { slug: null, id: null, name: null };" +
+            "        const slug = parts[idx + 1] || null;" +
+            "        const cid = parts[idx + 2] || null;" +
+            "        if (!slug || slug === 'all-posts' || slug === 'audio') return { slug: null, id: null, name: null };" +
+            "        const ignored = new Set(['saved','all posts','collections','audio','instagram','edit collection']);" +
+            "        let hName = null;" +
+            "        const h = document.querySelector('main h1, main h2, header h1, header span[dir=\"auto\"]');" +
+            "        const txt = h && h.textContent ? h.textContent.trim() : '';" +
+            "        if (txt && !ignored.has(txt.toLowerCase()) && txt.length < 80) hName = txt;" +
+            "        const fallback = decodeURIComponent(slug).replace(/[-_]+/g, ' ').trim();" +
+            "        return { slug, id: cid, name: hName || fallback || null };" +
+            "      } catch (_) { return { slug: null, id: null, name: null }; }" +
+            "    };" +
             "    const map = window.__secondBrainIgMap instanceof Map ? window.__secondBrainIgMap : new Map();" +
             "    window.__secondBrainIgMap = map;" +
-            "    const collectDom = () => {" +
-            "      document.querySelectorAll('a[href*=\"/p/\"], a[href*=\"/reel/\"]').forEach(a => {" +
-            "        const m = a.getAttribute('href')?.match(/\\/(p|reel)\\/([A-Za-z0-9_-]+)/);" +
-            "        if (!m) return;" +
-            "        const sc = m[2];" +
-            "        const img = a.querySelector('img');" +
-            "        if (!map.has(sc)) {" +
-            "          map.set(sc, {" +
-            "            shortcode: sc," +
-            "            source_platform: 'instagram'," +
-            "            url: 'https://www.instagram.com/' + m[1] + '/' + sc + '/'," +
-            "            post_type: m[1] === 'reel' ? 'reel' : 'image'," +
-            "            thumbnail_url: safeHttp(img && img.src)," +
-            "            status: 'captured'" +
-            "          });" +
-            "        }" +
+            "    const idToName = new Map();" +
+            "    const codeToCols = new Map();" +
+            "    const addColName = (code, colName) => {" +
+            "      if (!code || !colName) return;" +
+            "      const arr = codeToCols.get(code) || [];" +
+            "      if (!arr.includes(colName)) arr.push(colName);" +
+            "      codeToCols.set(code, arr);" +
+            "    };" +
+            "    const currentCol = detectCurrentCollection();" +
+            "    const mergeMediaNode = (m, forcedColName) => {" +
+            "      if (!m || !m.code || !/^[A-Za-z0-9_-]+$/.test(String(m.code))) return;" +
+            "      const code = String(m.code);" +
+            "      const rawIds = Array.isArray(m.saved_collection_ids) ? m.saved_collection_ids : (Array.isArray(m.collection_ids) ? m.collection_ids : []);" +
+            "      for (const cid of rawIds) {" +
+            "        const cn = idToName.get(String(cid));" +
+            "        if (cn) addColName(code, cn);" +
+            "      }" +
+            "      if (forcedColName) addColName(code, forcedColName);" +
+            "      const cols = codeToCols.get(code) || [];" +
+            "      const resolvedCol = cols.length ? cols.join(', ') : (forcedColName || null);" +
+            "      const isCarousel = (Array.isArray(m.carousel_media) && m.carousel_media.length > 1) || (m.edge_sidecar_to_children && Array.isArray(m.edge_sidecar_to_children.edges) && m.edge_sidecar_to_children.edges.length > 1);" +
+            "      const isVideo = m.media_type === 2 || m.is_video === true || Boolean(m.video_url) || (Array.isArray(m.video_versions) && m.video_versions.length > 0);" +
+            "      const postType = isCarousel ? 'carousel' : (isVideo ? 'reel' : 'image');" +
+            "      const thumb = safeHttp(m.display_url) || pickBest(m.image_versions2 && m.image_versions2.candidates) || (Array.isArray(m.carousel_media) && m.carousel_media[0] ? pickBest(m.carousel_media[0].image_versions2 && m.carousel_media[0].image_versions2.candidates) : null);" +
+            "      const mediaList = [];" +
+            "      if (Array.isArray(m.carousel_media) && m.carousel_media.length > 0) {" +
+            "        m.carousel_media.slice(0, 30).forEach((cm, idx) => {" +
+            "          const vu = pickBest(cm && cm.video_versions);" +
+            "          const iu = pickBest(cm && cm.image_versions2 && cm.image_versions2.candidates);" +
+            "          if (vu) { mediaList.push({ kind: 'video', source_url: vu, position: idx }); if (iu) mediaList.push({ kind: 'thumbnail', source_url: iu, position: idx }); }" +
+            "          else if (iu) mediaList.push({ kind: 'image', source_url: iu, position: idx });" +
+            "        });" +
+            "      } else if (m.edge_sidecar_to_children && Array.isArray(m.edge_sidecar_to_children.edges)) {" +
+            "        m.edge_sidecar_to_children.edges.slice(0, 30).forEach((ed, idx) => {" +
+            "          const c = ed && ed.node; if (!c) return;" +
+            "          const vu = safeHttp(c.video_url) || pickBest(c.video_versions);" +
+            "          const iu = safeHttp(c.display_url) || pickBest(c.image_versions2 && c.image_versions2.candidates);" +
+            "          if (vu) { mediaList.push({ kind: 'video', source_url: vu, position: idx }); if (iu) mediaList.push({ kind: 'thumbnail', source_url: iu, position: idx }); }" +
+            "          else if (iu) mediaList.push({ kind: 'image', source_url: iu, position: idx });" +
+            "        });" +
+            "      } else if (isVideo) {" +
+            "        const vu = safeHttp(m.video_url) || pickBest(m.video_versions);" +
+            "        if (vu) mediaList.push({ kind: 'video', source_url: vu, position: 0 });" +
+            "        if (thumb) mediaList.push({ kind: 'thumbnail', source_url: thumb, position: 0 });" +
+            "      } else if (thumb) {" +
+            "        mediaList.push({ kind: 'image', source_url: thumb, position: 0 });" +
+            "      }" +
+            "      const rawUser = (m.user && m.user.username) || (m.owner && m.owner.username) || (m.caption && m.caption.user && m.caption.user.username) || null;" +
+            "      const authorHandle = rawUser ? String(rawUser).replace(/^@+/, '').slice(0, 95) : null;" +
+            "      let capText = null;" +
+            "      if (m.caption && typeof m.caption.text === 'string') capText = m.caption.text;" +
+            "      else if (typeof m.caption === 'string') capText = m.caption;" +
+            "      else if (m.edge_media_to_caption && Array.isArray(m.edge_media_to_caption.edges) && m.edge_media_to_caption.edges[0] && m.edge_media_to_caption.edges[0].node) capText = m.edge_media_to_caption.edges[0].node.text;" +
+            "      const rawCaption = capText && String(capText).trim() ? String(capText).slice(0, 14500) : null;" +
+            "      const ts = typeof m.taken_at === 'number' ? m.taken_at : (typeof m.taken_at_timestamp === 'number' ? m.taken_at_timestamp : null);" +
+            "      const postedAt = ts && ts > 0 ? new Date(ts * 1000).toISOString() : null;" +
+            "      const prev = map.get(code);" +
+            "      const mergedCols = new Set([...(prev && prev.saved_collection ? prev.saved_collection.split(', ') : []), ...(resolvedCol ? resolvedCol.split(', ') : [])].filter(Boolean));" +
+            "      const finalCol = mergedCols.size ? Array.from(mergedCols).join(', ') : null;" +
+            "      map.set(code, {" +
+            "        shortcode: code," +
+            "        source_platform: 'instagram'," +
+            "        url: 'https://www.instagram.com/' + (isVideo ? 'reel' : 'p') + '/' + code + '/'," +
+            "        post_type: postType," +
+            "        author_handle: authorHandle || (prev && prev.author_handle) || null," +
+            "        caption: rawCaption || (prev && prev.caption) || null," +
+            "        posted_at: postedAt || (prev && prev.posted_at) || null," +
+            "        saved_collection: finalCol," +
+            "        thumbnail_url: thumb || (prev && prev.thumbnail_url) || null," +
+            "        media: mediaList.length ? mediaList.slice(0, 30) : (prev && prev.media) || undefined," +
+            "        status: 'captured'" +
             "      });" +
             "    };" +
-            "    collectDom();" +
-            "    window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
-            "    let maxId = '';" +
-            "    for (let page = 0; page < 20; page++) {" +
-            "      const endpoint = 'https://www.instagram.com/api/v1/feed/saved/posts/' + (maxId ? ('?max_id=' + encodeURIComponent(maxId)) : '');" +
-            "      const res = await fetch(endpoint, { credentials: 'include', headers: { 'x-ig-app-id': '936619743392459', 'x-requested-with': 'XMLHttpRequest' } });" +
-            "      if (!res.ok) {" +
-            "        window.SecondBrainBridge.onStatus('Page ' + (page + 1) + ' stopped (' + res.status + '). Captured ' + map.size + '.');" +
-            "        break;" +
-            "      }" +
-            "      const json = await res.json();" +
-            "      const items = Array.isArray(json.items) ? json.items : [];" +
-            "      for (const entry of items) {" +
-            "        const m = entry.media || entry;" +
-            "        if (!m || !m.code || !/^[A-Za-z0-9_-]+$/.test(String(m.code))) continue;" +
-            "        const isCarousel = Array.isArray(m.carousel_media) && m.carousel_media.length > 1;" +
-            "        const isVideo = m.media_type === 2 || Boolean(m.video_versions && m.video_versions.length);" +
-            "        const postType = isCarousel ? 'carousel' : (isVideo ? 'reel' : 'image');" +
-            "        const thumb = safeHttp(m.image_versions2?.candidates?.[0]?.url) || safeHttp(m.carousel_media?.[0]?.image_versions2?.candidates?.[0]?.url);" +
-            "        const mediaList = [];" +
-            "        if (isCarousel) {" +
-            "          m.carousel_media.slice(0, 30).forEach((cm, idx) => {" +
-            "            const u = safeHttp(cm?.image_versions2?.candidates?.[0]?.url);" +
-            "            if (u) mediaList.push({ kind: 'image', source_url: u, position: idx });" +
-            "          });" +
-            "        } else if (isVideo) {" +
-            "          const vu = safeHttp(m.video_versions?.[0]?.url);" +
-            "          if (vu) mediaList.push({ kind: 'video', source_url: vu, position: 0 });" +
-            "          if (thumb) mediaList.push({ kind: 'thumbnail', source_url: thumb, position: 0 });" +
-            "        } else if (thumb) {" +
-            "          mediaList.push({ kind: 'image', source_url: thumb, position: 0 });" +
-            "        }" +
-            "        const rawAuthor = m.user?.username ? String(m.user.username).slice(0, 95) : null;" +
-            "        const rawCaption = m.caption?.text ? String(m.caption.text).slice(0, 14500) : null;" +
-            "        map.set(m.code, {" +
-            "          shortcode: String(m.code)," +
+            "    // 1. Collect DOM posts currently visible as seed" +
+            "    document.querySelectorAll('a[href*=\"/p/\"], a[href*=\"/reel/\"]').forEach(a => {" +
+            "      const m = a.getAttribute('href')?.match(/\\/(p|reel)\\/([A-Za-z0-9_-]+)/);" +
+            "      if (!m) return;" +
+            "      const sc = m[2];" +
+            "      const img = a.querySelector('img');" +
+            "      if (!map.has(sc)) {" +
+            "        map.set(sc, {" +
+            "          shortcode: sc," +
             "          source_platform: 'instagram'," +
-            "          url: 'https://www.instagram.com/' + (isVideo ? 'reel' : 'p') + '/' + m.code + '/'," +
-            "          post_type: postType," +
-            "          author_handle: rawAuthor," +
-            "          caption: rawCaption," +
-            "          thumbnail_url: thumb," +
-            "          media: mediaList.length ? mediaList.slice(0, 30) : undefined," +
+            "          url: 'https://www.instagram.com/' + m[1] + '/' + sc + '/'," +
+            "          post_type: m[1] === 'reel' ? 'reel' : 'image'," +
+            "          saved_collection: currentCol.name || null," +
+            "          thumbnail_url: safeHttp(img && (img.currentSrc || img.src))," +
             "          status: 'captured'" +
             "        });" +
             "      }" +
-            "      window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
-            "      if (!json.more_available || !json.next_max_id) break;" +
-            "      maxId = String(json.next_max_id);" +
-            "      await new Promise(r => setTimeout(r, 900));" +
+            "    });" +
+            "    window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
+            "    // 2. Fetch Saved Collections list" +
+            "    window.SecondBrainBridge.onStatus('Fetching collections list...');" +
+            "    const colListUrls = [" +
+            "      'https://www.instagram.com/api/v1/collections/list/?collection_types=' + encodeURIComponent(JSON.stringify(['ALL_MEDIA_AUTO_COLLECTION','MEDIA','AUDIO_AUTO_COLLECTION']))," +
+            "      'https://www.instagram.com/api/v1/collections/list/'" +
+            "    ];" +
+            "    for (const cu of colListUrls) {" +
+            "      try {" +
+            "        const cr = await fetch(cu, { credentials: 'include', headers: getHeaders() });" +
+            "        if (!cr.ok) continue;" +
+            "        const cj = await cr.json();" +
+            "        const items = Array.isArray(cj && cj.items) ? cj.items : [];" +
+            "        for (const it of items) {" +
+            "          const cid = it && it.collection_id != null ? String(it.collection_id) : null;" +
+            "          const cname = it && typeof it.collection_name === 'string' ? it.collection_name.trim() : '';" +
+            "          const ctype = it && typeof it.collection_type === 'string' ? it.collection_type : '';" +
+            "          if (!cid || !cname) continue;" +
+            "          if (ctype === 'ALL_MEDIA_AUTO_COLLECTION' || ctype === 'AUDIO_AUTO_COLLECTION' || cname.toLowerCase() === 'all posts') continue;" +
+            "          idToName.set(cid, cname);" +
+            "        }" +
+            "        if (idToName.size > 0 || items.length > 0) break;" +
+            "      } catch (_) {}" +
+            "    }" +
+            "    // 3. Fetch posts from each named collection (populates saved_collection + author/caption/media)" +
+            "    const colEntries = currentCol.id && currentCol.name ? [[currentCol.id, currentCol.name]] : Array.from(idToName.entries());" +
+            "    for (const [cid, cname] of colEntries) {" +
+            "      window.SecondBrainBridge.onStatus('Syncing collection: ' + cname + '...');" +
+            "      let cMax = '';" +
+            "      for (let page = 0; page < 15; page++) {" +
+            "        const qs = cMax ? ('?max_id=' + encodeURIComponent(cMax)) : '';" +
+            "        const res = await fetch('https://www.instagram.com/api/v1/feed/collection/' + encodeURIComponent(cid) + '/posts/' + qs, { credentials: 'include', headers: getHeaders() });" +
+            "        if (!res.ok) break;" +
+            "        const json = await res.json();" +
+            "        const items = Array.isArray(json && json.items) ? json.items : [];" +
+            "        for (const entry of items) { mergeMediaNode(entry.media || entry, cname); }" +
+            "        window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
+            "        if (!json || !json.more_available || !json.next_max_id) break;" +
+            "        cMax = String(json.next_max_id);" +
+            "        await sleep(450);" +
+            "      }" +
+            "    }" +
+            "    // 4. Fetch main Saved feed (unless scoped to single open collection URL)" +
+            "    if (!currentCol.id) {" +
+            "      let maxId = '';" +
+            "      for (let page = 0; page < 20; page++) {" +
+            "        window.SecondBrainBridge.onStatus('Reading Saved feed page ' + (page + 1) + ' (' + map.size + ' found)...');" +
+            "        const endpoint = 'https://www.instagram.com/api/v1/feed/saved/posts/' + (maxId ? ('?max_id=' + encodeURIComponent(maxId)) : '');" +
+            "        const res = await fetch(endpoint, { credentials: 'include', headers: getHeaders() });" +
+            "        if (!res.ok) break;" +
+            "        const json = await res.json();" +
+            "        const items = Array.isArray(json && json.items) ? json.items : [];" +
+            "        for (const entry of items) { mergeMediaNode(entry.media || entry, null); }" +
+            "        window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
+            "        if (!json || !json.more_available || !json.next_max_id) break;" +
+            "        maxId = String(json.next_max_id);" +
+            "        await sleep(650);" +
+            "      }" +
+            "    }" +
+            "    // 5. Enrich any remaining DOM-only items missing author or caption" +
+            "    const needDetail = Array.from(map.values()).filter(p => !p.author_handle || !p.caption).slice(0, 40);" +
+            "    for (let i = 0; i < needDetail.length; i++) {" +
+            "      const item = needDetail[i];" +
+            "      window.SecondBrainBridge.onStatus('Fetching details ' + (i + 1) + '/' + needDetail.length + '...');" +
+            "      try {" +
+            "        const dr = await fetch('https://www.instagram.com/p/' + encodeURIComponent(item.shortcode) + '/?__a=1&__d=dis', { credentials: 'include', headers: getHeaders() });" +
+            "        if (dr.ok && (dr.headers.get('content-type') || '').includes('json')) {" +
+            "          const dj = await dr.json();" +
+            "          const node = (dj && dj.items && dj.items[0]) || (dj && dj.graphql && dj.graphql.shortcode_media) || (dj && dj.data && dj.data.xdt_shortcode_media) || null;" +
+            "          if (node) mergeMediaNode(node, item.saved_collection);" +
+            "        }" +
+            "      } catch (_) {}" +
+            "      await sleep(300);" +
             "    }" +
             "    window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
-            "    window.SecondBrainBridge.onStatus('Captured ' + map.size + ' item(s). Tap Save.');" +
+            "    window.SecondBrainBridge.onStatus('Captured ' + map.size + ' item(s) across ' + idToName.size + ' collection(s). Tap Save.');" +
             "  } catch (e) {" +
             "    window.SecondBrainBridge.onStatus('Sync error: ' + (e && e.message ? e.message : 'unknown'));" +
             "  }" +

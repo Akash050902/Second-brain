@@ -175,7 +175,10 @@ export function ImportUploader() {
                   if (res?.message) {
                     setNativeSyncMsg(res.message);
                   }
-                  if ((res?.inserted ?? 0) > 0) {
+                  if (
+                    (res?.inserted ?? 0) > 0 ||
+                    (res?.updated_existing ?? 0) > 0
+                  ) {
                     router.refresh();
                   }
                 } catch (err) {
