@@ -7,9 +7,13 @@ import { checkRateLimit, type RateLimitResult } from "@/lib/rate-limit";
 export function buildIngestCorsHeaders(request: NextRequest): Record<string, string> {
   const origin = request.headers.get("origin") ?? "";
   const appUrl = getServerEnv().appUrl;
+  const vercelOrigin = process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}`
+    : "";
   const isAllowedOrigin =
     origin.startsWith("chrome-extension://") ||
     origin === appUrl ||
+    (Boolean(vercelOrigin) && origin === vercelOrigin) ||
     origin === "http://localhost:3000" ||
     origin === "http://127.0.0.1:3000";
 

@@ -211,9 +211,9 @@ export function PostDetailDrawer({
         onClick={onClose}
       />
 
-      <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl border-l border-zinc-200">
+      <aside className="relative z-10 flex h-full w-full sm:max-w-2xl flex-col bg-white shadow-2xl border-l border-zinc-200">
         {/* Drawer Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-zinc-200 px-6 py-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-zinc-200 px-4 sm:px-6 py-3.5 sm:py-4 pt-safe">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md bg-zinc-900 px-2 py-0.5 font-mono text-[10px] font-medium uppercase text-white">
@@ -284,7 +284,7 @@ export function PostDetailDrawer({
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 text-sm">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 pb-safe space-y-6 text-sm">
           {feedback ? (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
               {feedback}

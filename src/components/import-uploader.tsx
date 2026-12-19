@@ -10,7 +10,12 @@ import {
   AlertTriangle,
   RotateCcw,
   Link2,
+  Smartphone,
 } from "lucide-react";
+import {
+  launchNativeInstagramSync,
+  useIsCapacitorNativeApp,
+} from "@/lib/capacitor/native-bridge";
 import type { ImportSummary } from "@/lib/import/service";
 
 export function ImportUploader() {
@@ -20,6 +25,8 @@ export function ImportUploader() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const isNativeApp = useIsCapacitorNativeApp();
+  const [nativeSyncMsg, setNativeSyncMsg] = useState<string | null>(null);
 
   // Quick Save URLs state
   const [urlsText, setUrlsText] = useState("");
@@ -135,8 +142,45 @@ export function ImportUploader() {
 
   return (
     <div className="space-y-6">
+      {isNativeApp ? (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white shrink-0">
+                <Smartphone className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-900">
+                  In-App Instagram Saved Sync
+                </h2>
+                <p className="text-xs text-zinc-600">
+                  Sign into Instagram inside the native WebView to sync your
+                  Saved posts directly on mobile.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                setNativeSyncMsg(null);
+                const res = await launchNativeInstagramSync();
+                if (res?.message) {
+                  setNativeSyncMsg(res.message);
+                }
+              }}
+              className="w-full sm:w-auto rounded-xl bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer"
+            >
+              Open Instagram WebView Sync
+            </button>
+          </div>
+          {nativeSyncMsg ? (
+            <p className="text-xs text-indigo-900">{nativeSyncMsg}</p>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Quick Save Links Across Platforms */}
-      <div className="rounded-xl border border-zinc-200 bg-white p-6">
+      <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
         <div className="pb-4 border-b border-zinc-100">
           <div className="flex items-center gap-2">
             <Link2 className="h-4 w-4 text-zinc-700" />
@@ -161,21 +205,21 @@ export function ImportUploader() {
             placeholder={
               "https://www.youtube.com/watch?v=...\nhttps://x.com/user/status/...\nhttps://www.reddit.com/r/.../comments/...\nhttps://www.linkedin.com/posts/..."
             }
-            className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
+            className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-base sm:text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
           />
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
             <input
               type="text"
               value={quickCollection}
               onChange={(e) => setQuickCollection(e.target.value)}
               placeholder="Optional collection tag (e.g. AI Research)"
-              className="flex-1 min-w-[200px] rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400"
+              className="w-full sm:flex-1 sm:min-w-[200px] rounded-lg border border-zinc-200 bg-white px-3 py-2 sm:py-1.5 text-base sm:text-xs text-zinc-900 placeholder:text-zinc-400"
             />
             <button
               type="submit"
               disabled={savingUrls || !urlsText.trim()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2.5 sm:py-1.5 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
             >
               <Link2 className="h-3.5 w-3.5" />
               <span>{savingUrls ? "Saving..." : "Save URLs to Library"}</span>

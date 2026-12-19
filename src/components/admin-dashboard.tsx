@@ -222,15 +222,15 @@ export function AdminDashboard({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-initial">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search username..."
-                className="rounded-lg border border-zinc-200 bg-zinc-50 pl-8 pr-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none w-48 sm:w-60"
+                className="w-full sm:w-60 rounded-lg border border-zinc-200 bg-zinc-50 pl-8 pr-3 py-2 sm:py-1.5 text-base sm:text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -238,7 +238,7 @@ export function AdminDashboard({
               type="button"
               onClick={refresh}
               disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 sm:py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
@@ -254,8 +254,59 @@ export function AdminDashboard({
           </div>
         ) : null}
 
-        {/* Users Table */}
-        <div className="overflow-x-auto">
+        {/* Mobile Stacked User Cards */}
+        <div className="sm:hidden divide-y divide-zinc-100">
+          {filteredUsers.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-zinc-500">
+              No users match the current filter.
+            </div>
+          ) : (
+            filteredUsers.map((u) => (
+              <div key={u.id} className="p-4 space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-zinc-900 truncate">
+                      @{u.username}
+                    </div>
+                    {!u.isSyntheticEmail ? (
+                      <div className="text-[11px] text-zinc-500 truncate">
+                        {u.email}
+                      </div>
+                    ) : null}
+                  </div>
+                  <ActivityBadge user={u} />
+                </div>
+                <div className="grid grid-cols-3 gap-2 rounded-xl bg-zinc-50 border border-zinc-100 p-2.5 text-[11px]">
+                  <div>
+                    <div className="text-zinc-400">Saves</div>
+                    <div className="font-mono font-semibold text-zinc-900">
+                      {u.postsCount}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-zinc-400">Chats</div>
+                    <div className="font-mono font-semibold text-zinc-900">
+                      {u.chatSessionsCount}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-zinc-400">Est. Cost</div>
+                    <div className="font-mono font-semibold text-zinc-900">
+                      ${u.estimatedCostUsd.toFixed(4)}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                  <span>Active {formatRelative(u.lastActiveAt)}</span>
+                  <span>Joined {new Date(u.createdAt).toLocaleDateString()}</span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Users Table */}
+        <div className="hidden sm:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-zinc-100 bg-zinc-50/70 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { isSessionAuthenticated } from "@/lib/auth/session";
 import { proposeCategoriesFromLibrary } from "@/lib/categories/service";
 
+export const maxDuration = 60;
+
 export async function POST() {
   if (!(await isSessionAuthenticated())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

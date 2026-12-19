@@ -467,7 +467,7 @@ export function CategoriesManager({
                         )
                       );
                     }}
-                    className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-900 w-52"
+                    className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-base sm:text-xs font-semibold text-zinc-900 w-full sm:w-52"
                   />
                   <input
                     type="text"
@@ -483,7 +483,7 @@ export function CategoriesManager({
                         )
                       );
                     }}
-                    className="flex-1 min-w-[180px] rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-700"
+                    className="w-full sm:flex-1 sm:min-w-[180px] rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-base sm:text-xs text-zinc-700"
                   />
                   <button
                     type="button"
@@ -555,7 +555,7 @@ export function CategoriesManager({
                               )
                             );
                           }}
-                          className="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs text-zinc-900 w-44"
+                          className="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-base sm:text-xs text-zinc-900 w-full sm:w-44"
                         />
                         <input
                           type="text"
@@ -583,7 +583,7 @@ export function CategoriesManager({
                               )
                             );
                           }}
-                          className="flex-1 min-w-[160px] rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs text-zinc-600"
+                          className="w-full sm:flex-1 sm:min-w-[160px] rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-base sm:text-xs text-zinc-600"
                         />
                         <select
                           value={String(pIdx)}

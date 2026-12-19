@@ -4,6 +4,8 @@ import { getAuthenticatedUser } from "@/lib/auth/session";
 import { getServerEnv } from "@/lib/env";
 import { processPendingAnalysisJobs } from "@/lib/jobs/analysis-worker";
 
+export const maxDuration = 60;
+
 function isWorkerSecretAuthorized(request: NextRequest): boolean {
   const { workerSecret } = getServerEnv();
   if (!workerSecret || workerSecret.length < 32) return false;

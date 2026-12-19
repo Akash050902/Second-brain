@@ -636,9 +636,11 @@ export function AssistantWorkspace({
         ) : null}
 
         {/* Scope & Coverage Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-3">
+        <div className="flex flex-col gap-2.5 rounded-2xl border border-zinc-200 bg-white px-3.5 sm:px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-zinc-500">Scope:</span>
+            <span className="hidden sm:inline text-[11px] font-medium text-zinc-500">
+              Scope:
+            </span>
             <select
               value={scope.categoryId ?? ""}
               onChange={(e) =>
@@ -648,7 +650,7 @@ export function AssistantWorkspace({
                 }))
               }
               aria-label="Filter assistant by category"
-              className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-800"
+              className="flex-1 sm:flex-initial min-w-[130px] rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 sm:py-1 text-xs text-zinc-800"
             >
               <option value="">All Categories</option>
               {topCategories.map((cat) => (
@@ -674,7 +676,7 @@ export function AssistantWorkspace({
                 }))
               }
               aria-label="Filter assistant by platform"
-              className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-800"
+              className="flex-1 sm:flex-initial min-w-[115px] rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 sm:py-1 text-xs text-zinc-800"
             >
               <option value="">All Platforms</option>
               <option value="instagram">Instagram</option>
@@ -694,7 +696,7 @@ export function AssistantWorkspace({
                 }))
               }
               aria-label="Filter assistant by post type"
-              className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-800"
+              className="flex-1 sm:flex-initial min-w-[100px] rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 sm:py-1 text-xs text-zinc-800"
             >
               <option value="">All Types</option>
               <option value="reel">Reels</option>
@@ -710,7 +712,7 @@ export function AssistantWorkspace({
                   favouritesOnly: !prev.favouritesOnly,
                 }))
               }
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 sm:py-1 text-xs font-medium transition cursor-pointer ${
                 scope.favouritesOnly
                   ? "border-amber-300 bg-amber-50 text-amber-800"
                   : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:text-zinc-900"
@@ -725,7 +727,7 @@ export function AssistantWorkspace({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 pt-1 border-t border-zinc-100">
             {embeddingStats ? (
               <div className="flex items-center gap-2">
                 <span>
@@ -743,39 +745,53 @@ export function AssistantWorkspace({
                   </Link>
                 ) : null}
               </div>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                setShowQuickSave((prev) => !prev);
-                setQuickSaveNotice(null);
-              }}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
-                showQuickSave
-                  ? "border-zinc-900 bg-zinc-900 text-white"
-                  : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100"
-              }`}
-            >
-              <Plus className="h-3 w-3" />
-              <span>Save URL</span>
-            </button>
-            <Link
-              href="/library"
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 transition"
-            >
-              <Bookmark className="h-3 w-3" />
-              <span>All Saves ({totalSaves})</span>
-            </Link>
+            ) : (
+              <span />
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {messages.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={startNewChat}
+                  className="md:hidden inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>New Chat</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowQuickSave((prev) => !prev);
+                  setQuickSaveNotice(null);
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                  showQuickSave
+                    ? "border-zinc-900 bg-zinc-900 text-white"
+                    : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100"
+                }`}
+              >
+                <Plus className="h-3 w-3" />
+                <span>Save URL</span>
+              </button>
+              <Link
+                href="/library"
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 transition"
+              >
+                <Bookmark className="h-3 w-3" />
+                <span>All Saves ({totalSaves})</span>
+              </Link>
+            </div>
           </div>
         </div>
 
         {showQuickSave ? (
           <form
             onSubmit={handleQuickSaveUrl}
-            className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-2.5"
+            className="rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-4 space-y-2.5"
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[240px]">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="relative flex-1 min-w-0">
                 <Link2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                 <input
                   type="url"
@@ -783,13 +799,13 @@ export function AssistantWorkspace({
                   value={quickSaveUrl}
                   onChange={(e) => setQuickSaveUrl(e.target.value)}
                   placeholder="Paste YouTube, X, Reddit, LinkedIn, Instagram, or Web URL..."
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-8 pr-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-8 pr-3 py-2 text-base sm:text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={quickSaving || !quickSaveUrl.trim()}
-                className="rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                className="w-full sm:w-auto rounded-xl bg-zinc-900 px-3.5 py-2.5 sm:py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
               >
                 {quickSaving ? "Saving..." : "Add to All Saves"}
               </button>
@@ -871,7 +887,7 @@ export function AssistantWorkspace({
         ) : null}
 
         {/* Conversation Body */}
-        <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-6 min-h-[420px] flex flex-col justify-between space-y-6">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-6 min-h-[calc(100dvh-17rem)] sm:min-h-[440px] flex flex-col justify-between space-y-5 sm:space-y-6">
           {loadingSession ? (
             <div className="py-20 text-center text-xs text-zinc-500">
               Loading conversation...
@@ -1182,12 +1198,12 @@ export function AssistantWorkspace({
                   : "Ask anything based on your saved posts, videos, threads & notes..."
               }
               disabled={sending || !part2SchemaReady}
-              className="flex-1 resize-none rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
+              className="flex-1 resize-none rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-base sm:text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
             />
             <button
               type="submit"
               disabled={sending || !input.trim() || !part2SchemaReady}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50 shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-3 sm:py-2.5 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50 shrink-0"
             >
               <Send className="h-3.5 w-3.5" />
               <span>{sending ? "Thinking..." : "Ask"}</span>

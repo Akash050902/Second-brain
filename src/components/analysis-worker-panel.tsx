@@ -10,7 +10,12 @@ import {
   ExternalLink,
   DollarSign,
   Square,
+  Smartphone,
 } from "lucide-react";
+import {
+  launchNativeInstagramSync,
+  useIsCapacitorNativeApp,
+} from "@/lib/capacitor/native-bridge";
 import type { WorkerRunSummary } from "@/lib/jobs/analysis-worker";
 
 export interface JobCounts {
@@ -77,6 +82,7 @@ export function AnalysisWorkerPanel({
   const [progressNote, setProgressNote] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<WorkerRunSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const isNativeApp = useIsCapacitorNativeApp();
 
   async function refreshJobsState(): Promise<JobCounts | null> {
     const res = await fetch("/api/jobs", { cache: "no-store" });
@@ -235,7 +241,38 @@ export function AnalysisWorkerPanel({
 
   return (
     <div className="space-y-6">
-      <div className="rounded-xl border border-zinc-200 bg-white p-6">
+      {isNativeApp ? (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white shrink-0">
+              <Smartphone className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-900">
+                Mobile In-App Instagram Sync
+              </h2>
+              <p className="text-xs text-zinc-600">
+                Open Instagram inside the native WebView to capture your Saved
+                posts directly.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await launchNativeInstagramSync();
+              if (res?.message) setProgressNote(res.message);
+              await refreshJobsState();
+              router.refresh();
+            }}
+            className="w-full sm:w-auto rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer"
+          >
+            Sync Instagram Saves
+          </button>
+        </div>
+      ) : null}
+
+      <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-zinc-100">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white">

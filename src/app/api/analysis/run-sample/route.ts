@@ -7,6 +7,8 @@ import {
 } from "@/lib/jobs/analysis-worker";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser();
   if (!user) {

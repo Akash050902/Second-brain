@@ -3,6 +3,8 @@ import { z } from "zod";
 import { isSessionAuthenticated } from "@/lib/auth/session";
 import { askSecondBrain } from "@/lib/rag/assistant";
 
+export const maxDuration = 60;
+
 const askPayloadSchema = z.object({
   sessionId: z.string().uuid().nullable().optional(),
   message: z.string().trim().min(1, "Question is required").max(2000),

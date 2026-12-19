@@ -12,6 +12,8 @@ import {
 import { downloadAndStoreMediaForPost } from "@/lib/media/storage";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 
+export const maxDuration = 60;
+
 export async function OPTIONS(request: NextRequest) {
   return new Response(null, {
     status: 204,

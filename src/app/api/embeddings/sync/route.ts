@@ -5,6 +5,8 @@ import { isSessionAuthenticated } from "@/lib/auth/session";
 import { getServerEnv } from "@/lib/env";
 import { getEmbeddingStats, syncEmbeddingsBatch } from "@/lib/rag/indexing";
 
+export const maxDuration = 60;
+
 function isWorkerSecretAuthorized(request: NextRequest): boolean {
   const { workerSecret } = getServerEnv();
   if (!workerSecret || workerSecret.length < 32) return false;

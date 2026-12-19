@@ -1,9 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  outputFileTracingIncludes: {
+    "/*": ["./supabase/migrations/0003_multi_user_auth_and_rls.sql"],
+  },
   turbopack: {
     rules: {
       "*.css": {

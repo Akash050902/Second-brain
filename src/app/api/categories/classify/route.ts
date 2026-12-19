@@ -3,6 +3,8 @@ import { z } from "zod";
 import { isSessionAuthenticated } from "@/lib/auth/session";
 import { classifyAnalyzedPosts } from "@/lib/categories/service";
 
+export const maxDuration = 60;
+
 const classifySchema = z.object({
   postIds: z.array(z.string().uuid()).max(100).optional(),
   includeAlreadyOrganized: z.boolean().optional(),

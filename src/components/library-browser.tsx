@@ -615,12 +615,12 @@ export function LibraryBrowser({
     >
       <div className="space-y-5">
         {/* Unified Category Strip + Manage Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200 bg-white p-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 rounded-2xl border border-zinc-200 bg-white p-2.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
             <button
               type="button"
               onClick={() => openCategory(null)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer shrink-0 ${
                 !showManageCategories && !filter.categoryId && filter.view === "all"
                   ? "bg-zinc-900 text-white"
                   : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
@@ -648,7 +648,7 @@ export function LibraryBrowser({
                   key={cat.id}
                   type="button"
                   onClick={() => openCategory(cat.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer shrink-0 ${
                     isSelected
                       ? "bg-zinc-900 text-white"
                       : "bg-zinc-50 text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900"
@@ -713,20 +713,64 @@ export function LibraryBrowser({
               ) : (
                 <>
                   <FolderTree className="h-3.5 w-3.5" />
-                  <span>Manage Categories</span>
+                  <span>Manage</span>
                 </>
               )}
             </button>
           </div>
         </div>
 
+        {/* Mobile Quick View & Type Strip */}
+        {!showManageCategories ? (
+          <div className="md:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {(
+              [
+                { label: "All", patch: { view: "all" as const, postType: null, sourcePlatform: null } },
+                { label: "Favourites", patch: { view: "favourites" as const } },
+                { label: "Reels", patch: { postType: "reel" as const } },
+                { label: "Carousels", patch: { postType: "carousel" as const } },
+                { label: "Images", patch: { postType: "image" as const } },
+                { label: "Needs Analysis", patch: { view: "needs_analysis" as const } },
+                { label: "Failed", patch: { view: "failed" as const } },
+              ] as const
+            ).map((chip) => {
+              const active =
+                (chip.label === "All" &&
+                  filter.view === "all" &&
+                  !filter.postType &&
+                  !filter.sourcePlatform) ||
+                (chip.label === "Favourites" && filter.view === "favourites") ||
+                (chip.label === "Needs Analysis" &&
+                  filter.view === "needs_analysis") ||
+                (chip.label === "Failed" && filter.view === "failed") ||
+                (chip.label === "Reels" && filter.postType === "reel") ||
+                (chip.label === "Carousels" && filter.postType === "carousel") ||
+                (chip.label === "Images" && filter.postType === "image");
+              return (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => applyFilter(chip.patch)}
+                  className={`rounded-full px-3 py-1 text-[11px] font-medium shrink-0 border transition cursor-pointer ${
+                    active
+                      ? "border-zinc-900 bg-zinc-900 text-white"
+                      : "border-zinc-200 bg-white text-zinc-600"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
         {showQuickSave ? (
           <form
             onSubmit={handleQuickSaveUrl}
-            className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-2.5"
+            className="rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-4 space-y-2.5"
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[240px]">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="relative flex-1 min-w-0">
                 <Link2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                 <input
                   type="url"
@@ -734,13 +778,13 @@ export function LibraryBrowser({
                   value={quickSaveUrl}
                   onChange={(e) => setQuickSaveUrl(e.target.value)}
                   placeholder="Paste YouTube, X, Reddit, LinkedIn, Instagram, or Web URL..."
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-8 pr-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-8 pr-3 py-2 text-base sm:text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={quickSaving || !quickSaveUrl.trim()}
-                className="rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                className="w-full sm:w-auto rounded-xl bg-zinc-900 px-3.5 py-2.5 sm:py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
               >
                 {quickSaving ? "Saving..." : "Add to Library"}
               </button>
@@ -803,7 +847,7 @@ export function LibraryBrowser({
                   </div>
 
                   {/* Inside-category type toggle (All / Reels / Carousels / Images) */}
-                  <div className="inline-flex items-center rounded-xl border border-zinc-200 bg-zinc-50 p-1 gap-1">
+                  <div className="inline-flex flex-wrap items-center rounded-xl border border-zinc-200 bg-zinc-50 p-1 gap-1 max-w-full overflow-x-auto">
                     {(
                       [
                         { value: null, label: "All Items" },
