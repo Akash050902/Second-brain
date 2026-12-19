@@ -270,7 +270,18 @@ export function AnalysisWorkerPanel({
             Sync Instagram Saves
           </button>
         </div>
-      ) : null}
+      ) : (
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs text-zinc-600 flex items-start gap-2.5">
+          <Smartphone className="h-4 w-4 text-zinc-500 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-medium text-zinc-800">
+              Mobile In-App Instagram Sync:
+            </span>{" "}
+            Available inside the compiled Capacitor Android APK (this session is
+            running in browser / PWA mode without the native Capacitor bridge).
+          </div>
+        </div>
+      )}
 
       <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-zinc-100">

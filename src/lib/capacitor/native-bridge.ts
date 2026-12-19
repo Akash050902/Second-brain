@@ -1,6 +1,7 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 
 export interface CapturedMobilePost {
   shortcode?: string;
@@ -40,55 +41,113 @@ interface SecondBrainNativePlugin {
   getPlatformInfo?: () => Promise<{ platform: string; native: boolean }>;
 }
 
-interface CapacitorGlobal {
-  isNativePlatform?: () => boolean;
-  getPlatform?: () => string;
-  Plugins?: {
-    SecondBrainNative?: SecondBrainNativePlugin;
+interface CapacitorWindowGlobal {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+    Plugins?: {
+      SecondBrainNative?: SecondBrainNativePlugin;
+    };
+  };
+  androidBridge?: unknown;
+  webkit?: {
+    messageHandlers?: {
+      bridge?: unknown;
+    };
   };
 }
 
-function getCapacitor(): CapacitorGlobal | null {
+const RegisteredSecondBrainNative = registerPlugin<SecondBrainNativePlugin>(
+  "SecondBrainNative"
+);
+
+function getWindowGlobal(): CapacitorWindowGlobal | null {
   if (typeof window === "undefined") return null;
-  return (
-    (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor ?? null
-  );
+  return window as unknown as CapacitorWindowGlobal;
 }
 
 export function isCapacitorNativeApp(): boolean {
-  const cap = getCapacitor();
-  if (!cap) return false;
+  const win = getWindowGlobal();
+  if (!win) return false;
+
   try {
-    return Boolean(cap.isNativePlatform?.());
+    if (Capacitor.isNativePlatform()) {
+      return true;
+    }
   } catch {
-    return false;
+    // ignore and check global bridge directly
   }
+
+  try {
+    if (win.Capacitor?.isNativePlatform?.()) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+
+  // Fallback: detect raw WebView native bridge objects injected before or after hydration
+  return Boolean(win.androidBridge || win.webkit?.messageHandlers?.bridge);
 }
 
-const emptySubscribe = () => () => {};
-
 export function useIsCapacitorNativeApp(): boolean {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => isCapacitorNativeApp(),
-    () => false
-  );
+  const [isNative, setIsNative] = useState(false);
+
+  useEffect(() => {
+    const syncState = () => {
+      setIsNative(isCapacitorNativeApp());
+    };
+
+    syncState();
+    document.addEventListener("deviceready", syncState);
+    const t1 = window.setTimeout(syncState, 150);
+    const t2 = window.setTimeout(syncState, 600);
+
+    return () => {
+      document.removeEventListener("deviceready", syncState);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, []);
+
+  return isNative;
 }
 
 export function getCapacitorPlatform(): "android" | "ios" | "web" {
-  const cap = getCapacitor();
-  const plat = cap?.getPlatform?.();
-  if (plat === "android" || plat === "ios") return plat;
+  try {
+    const plat = Capacitor.getPlatform();
+    if (plat === "android" || plat === "ios") return plat;
+  } catch {
+    // ignore
+  }
+  const win = getWindowGlobal();
+  if (win?.androidBridge) return "android";
+  if (win?.webkit?.messageHandlers?.bridge) return "ios";
   return "web";
+}
+
+function getNativePlugin(): SecondBrainNativePlugin | null {
+  const win = getWindowGlobal();
+  if (win?.Capacitor?.Plugins?.SecondBrainNative?.openInstagramSync) {
+    return win.Capacitor.Plugins.SecondBrainNative;
+  }
+  if (isCapacitorNativeApp() && RegisteredSecondBrainNative?.openInstagramSync) {
+    return RegisteredSecondBrainNative;
+  }
+  return null;
 }
 
 export async function launchNativeInstagramSync(options?: {
   pairingToken?: string;
 }): Promise<InstagramSyncBridgeResult | null> {
-  const cap = getCapacitor();
-  const plugin = cap?.Plugins?.SecondBrainNative;
+  const plugin = getNativePlugin();
   if (!plugin?.openInstagramSync) {
-    return null;
+    return {
+      cancelled: true,
+      discovered: 0,
+      message:
+        "Native Capacitor plugin (SecondBrainNative) is not available in this WebView.",
+    };
   }
 
   const serverOrigin =
@@ -139,10 +198,11 @@ export async function launchNativeInstagramSync(options?: {
   }
 
   return {
+    ...nativeRes,
     discovered: posts.length,
     inserted: totalInserted,
     skipped_duplicates: totalDuplicates,
     failed: totalFailed,
-    message: `Synced ${totalInserted} new saved post(s) (${totalDuplicates} already in library).`,
+    message: `Synced ${totalInserted} new item(s) (${totalDuplicates} already saved).`,
   };
 }

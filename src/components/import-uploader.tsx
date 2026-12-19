@@ -177,7 +177,21 @@ export function ImportUploader() {
             <p className="text-xs text-indigo-900">{nativeSyncMsg}</p>
           ) : null}
         </div>
-      ) : null}
+      ) : (
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs text-zinc-600 flex items-start gap-2.5">
+          <Smartphone className="h-4 w-4 text-zinc-500 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-medium text-zinc-800">
+              Running in Browser / PWA mode:
+            </span>{" "}
+            The embedded Instagram WebView sync button only activates inside the
+            compiled Capacitor Android APK (not Chrome PWA WebAPKs). Here on web
+            or PWA, use <strong>Quick Save URLs</strong> below,{" "}
+            <strong>Share → Second Brain</strong>, or upload your{" "}
+            <strong>Instagram JSON export</strong>.
+          </div>
+        </div>
+      )}
 
       {/* Quick Save Links Across Platforms */}
       <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
