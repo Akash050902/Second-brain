@@ -10,6 +10,9 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import org.json.JSONArray;
 
 @CapacitorPlugin(name = "SecondBrainNative")
@@ -45,7 +48,26 @@ public class SecondBrainNativePlugin extends Plugin {
             return;
         }
 
-        String rawPostsJson = result.getData().getStringExtra(InstagramSyncActivity.EXTRA_POSTS_JSON);
+        Intent data = result.getData();
+        String rawPostsJson = null;
+        String filePath = data.getStringExtra(InstagramSyncActivity.EXTRA_POSTS_FILE);
+        if (filePath != null && !filePath.trim().isEmpty()) {
+            File file = new File(filePath);
+            if (file.exists()) {
+                try {
+                    rawPostsJson = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+                } catch (Exception ignored) {
+                    // fallback to inline extra if needed
+                } finally {
+                    //noinspection ResultOfMethodCallIgnored
+                    file.delete();
+                }
+            }
+        }
+
+        if (rawPostsJson == null) {
+            rawPostsJson = data.getStringExtra(InstagramSyncActivity.EXTRA_POSTS_JSON);
+        }
         if (rawPostsJson == null || rawPostsJson.trim().isEmpty()) {
             rawPostsJson = "[]";
         }

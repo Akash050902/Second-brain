@@ -6,10 +6,12 @@ import android.os.Bundle;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
 
     private String pendingSharePath = null;
+    private boolean webViewListenerAttached = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -30,7 +32,21 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStart() {
         super.onStart();
+        attachSharePageListener();
         dispatchPendingShare();
+    }
+
+    private void attachSharePageListener() {
+        if (webViewListenerAttached || getBridge() == null) {
+            return;
+        }
+        webViewListenerAttached = true;
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public void onPageLoaded(WebView webView) {
+                dispatchPendingShare();
+            }
+        });
     }
 
     private void captureShareIntent(Intent intent) {
@@ -61,6 +77,12 @@ public class MainActivity extends BridgeActivity {
         final WebView webView = getBridge().getWebView();
         if (webView == null) return;
 
+        final String currentUrl = webView.getUrl();
+        if (currentUrl == null || !(currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))) {
+            // Wait for onPageLoaded once the remote Vercel origin is active
+            return;
+        }
+
         final String targetPath = pendingSharePath;
         pendingSharePath = null;
         webView.postDelayed(() -> {
@@ -71,6 +93,6 @@ public class MainActivity extends BridgeActivity {
                 "window.location.assign(window.location.origin + '" + escaped + "');",
                 null
             );
-        }, 450);
+        }, 250);
     }
 }
