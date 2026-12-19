@@ -1,0 +1,1038 @@
+"use strict";
+(() => {
+  // extension/background.ts
+  var DEFAULT_APP_URL = "http://localhost:3000";
+  var BATCH_SIZE = 12;
+  var BASE_SCROLL_DELAY_MS = 1300;
+  var JITTER_MS = 350;
+  var LOADING_WAIT_MS = 1400;
+  var END_CONFIRM_THRESHOLD = 3;
+  var PASS2_CONCURRENCY = 6;
+  var PASS2_UPLOAD_CHUNK = 12;
+  var PASS2_BATCH_DELAY_MS = 250;
+  var PASS2_BATCH_JITTER_MS = 150;
+  var DEFAULT_STATE = {
+    status: "idle",
+    discoveredCount: 0,
+    detailedCount: 0,
+    failedCount: 0,
+    pendingCount: 0,
+    insertedCount: 0,
+    skippedDuplicatesCount: 0,
+    mediaDownloadedCount: 0,
+    mediaFailedCount: 0,
+    reachedEnd: false,
+    collectionName: null,
+    statusMessage: "Ready. Open your Instagram Saved page to begin.",
+    lastError: null,
+    failedBatches: [],
+    failedDetails: [],
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  var stopRequested = false;
+  var syncLoopActive = false;
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  function jitteredDelay(base = BASE_SCROLL_DELAY_MS) {
+    return base + Math.floor(Math.random() * JITTER_MS);
+  }
+  function normalizeAppUrl(raw) {
+    const trimmed = (raw || DEFAULT_APP_URL).trim().replace(/\/+$/, "");
+    return trimmed || DEFAULT_APP_URL;
+  }
+  async function getConfig() {
+    const stored = await chrome.storage.local.get(["appUrl", "pairingToken"]);
+    return {
+      appUrl: normalizeAppUrl(stored.appUrl),
+      pairingToken: (stored.pairingToken || "").trim()
+    };
+  }
+  async function saveConfig(config) {
+    const current = await getConfig();
+    const next = {
+      appUrl: config.appUrl !== void 0 ? normalizeAppUrl(config.appUrl) : current.appUrl,
+      pairingToken: config.pairingToken !== void 0 ? config.pairingToken.trim() : current.pairingToken
+    };
+    await chrome.storage.local.set(next);
+    return next;
+  }
+  async function getSyncState() {
+    const stored = await chrome.storage.local.get("syncState");
+    const state = stored.syncState;
+    if (!state) return { ...DEFAULT_STATE };
+    return {
+      ...DEFAULT_STATE,
+      ...state,
+      failedBatches: Array.isArray(state.failedBatches) ? state.failedBatches : [],
+      failedDetails: Array.isArray(state.failedDetails) ? state.failedDetails : []
+    };
+  }
+  async function setSyncState(updater) {
+    const prev = await getSyncState();
+    const next = typeof updater === "function" ? updater(prev) : {
+      ...prev,
+      ...updater,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    next.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    await chrome.storage.local.set({ syncState: next });
+    return next;
+  }
+  async function findActiveInstagramTab() {
+    const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const active = activeTabs[0];
+    if (active?.id && active.url && /^https:\/\/(www\.)?instagram\.com\//i.test(active.url)) {
+      return active;
+    }
+    const igTabs = await chrome.tabs.query({
+      url: ["https://www.instagram.com/*", "https://instagram.com/*"]
+    });
+    return igTabs.find((t) => typeof t.id === "number") ?? null;
+  }
+  async function ensureContentScriptAndGetContext(tabId) {
+    try {
+      return await chrome.tabs.sendMessage(tabId, {
+        type: "GET_PAGE_CONTEXT"
+      });
+    } catch {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          files: ["dist/content.js"]
+        });
+        return await chrome.tabs.sendMessage(tabId, {
+          type: "GET_PAGE_CONTEXT"
+        });
+      } catch {
+        return null;
+      }
+    }
+  }
+  async function sendBatchToIngest(config, posts) {
+    if (posts.length === 0) {
+      return {
+        ok: true,
+        status: 200,
+        inserted: 0,
+        skippedDuplicates: 0,
+        failed: 0,
+        insertedShortcodes: []
+      };
+    }
+    try {
+      const response = await fetch(`${config.appUrl}/api/ingest`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${config.pairingToken}`
+        },
+        body: JSON.stringify({ posts })
+      });
+      if (response.status === 401) {
+        return {
+          ok: false,
+          status: 401,
+          inserted: 0,
+          skippedDuplicates: 0,
+          failed: posts.length,
+          insertedShortcodes: [],
+          fatalAuthError: true,
+          error: "Pairing token is invalid or revoked. Generate a new token in Settings."
+        };
+      }
+      if (response.status === 429) {
+        const retryAfter = Number(response.headers.get("Retry-After") || "5");
+        await sleep(Math.min(Math.max(retryAfter, 2), 30) * 1e3);
+        const retryRes = await fetch(`${config.appUrl}/api/ingest`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${config.pairingToken}`
+          },
+          body: JSON.stringify({ posts })
+        });
+        if (!retryRes.ok) {
+          const body = await retryRes.json().catch(() => ({}));
+          return {
+            ok: false,
+            status: retryRes.status,
+            inserted: 0,
+            skippedDuplicates: 0,
+            failed: posts.length,
+            insertedShortcodes: [],
+            error: body.error || `Rate limited (HTTP ${retryRes.status})`
+          };
+        }
+        const data2 = await retryRes.json();
+        return {
+          ok: true,
+          status: retryRes.status,
+          inserted: data2.inserted ?? 0,
+          skippedDuplicates: data2.skipped_duplicates ?? 0,
+          failed: data2.failed ?? 0,
+          insertedShortcodes: data2.inserted_shortcodes ?? []
+        };
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        return {
+          ok: false,
+          status: response.status,
+          inserted: 0,
+          skippedDuplicates: 0,
+          failed: posts.length,
+          insertedShortcodes: [],
+          error: data.error || `Ingestion failed (HTTP ${response.status})`
+        };
+      }
+      return {
+        ok: true,
+        status: response.status,
+        inserted: data.inserted ?? 0,
+        skippedDuplicates: data.skipped_duplicates ?? 0,
+        failed: data.failed ?? 0,
+        insertedShortcodes: data.inserted_shortcodes ?? []
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        inserted: 0,
+        skippedDuplicates: 0,
+        failed: posts.length,
+        insertedShortcodes: [],
+        error: err instanceof Error ? `Could not reach ${config.appUrl}: ${err.message}` : "Network error reaching ingestion API."
+      };
+    }
+  }
+  async function sendDetailsBatchToIngest(config, details) {
+    if (details.length === 0) {
+      return {
+        ok: true,
+        updated: 0,
+        markedFailed: 0,
+        mediaDownloaded: 0,
+        mediaFailed: 0
+      };
+    }
+    try {
+      const response = await fetch(`${config.appUrl}/api/ingest/details`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${config.pairingToken}`
+        },
+        body: JSON.stringify({
+          details: details.map((detail) => ({
+            shortcode: detail.shortcode,
+            url: detail.url,
+            accessible: detail.accessible,
+            error: detail.error ?? null,
+            post_type: detail.post_type ?? null,
+            author_handle: detail.author_handle ?? null,
+            caption: detail.caption ?? null,
+            saved_collection: detail.saved_collection ?? null,
+            posted_at: detail.posted_at ?? null,
+            media: detail.media ?? [],
+            metadata: detail.metadata ?? {},
+            download_media: true
+          }))
+        })
+      });
+      if (response.status === 401) {
+        return {
+          ok: false,
+          fatalAuthError: true,
+          updated: 0,
+          markedFailed: 0,
+          mediaDownloaded: 0,
+          mediaFailed: 0,
+          error: "Pairing token is invalid or revoked."
+        };
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        return {
+          ok: false,
+          updated: 0,
+          markedFailed: 0,
+          mediaDownloaded: 0,
+          mediaFailed: 0,
+          error: data.error || `Detail upload failed (HTTP ${response.status})`
+        };
+      }
+      return {
+        ok: true,
+        updated: data.updated ?? 0,
+        markedFailed: data.marked_failed ?? 0,
+        mediaDownloaded: data.media_downloaded ?? 0,
+        mediaFailed: data.media_failed ?? 0
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        updated: 0,
+        markedFailed: 0,
+        mediaDownloaded: 0,
+        mediaFailed: 0,
+        error: err instanceof Error ? `Could not reach ${config.appUrl}: ${err.message}` : "Network error uploading details."
+      };
+    }
+  }
+  async function sendDetailToIngest(config, detail) {
+    return sendDetailsBatchToIngest(config, [detail]);
+  }
+  async function fetchAndUploadDetailsConcurrent(tabId, config, targets, options = {}) {
+    let remaining = targets.length;
+    for (let u = 0; u < targets.length; u += PASS2_UPLOAD_CHUNK) {
+      if (stopRequested) return "ok";
+      const uploadGroup = targets.slice(u, u + PASS2_UPLOAD_CHUNK);
+      const groupDetails = [];
+      for (let i = 0; i < uploadGroup.length; i += PASS2_CONCURRENCY) {
+        if (stopRequested) break;
+        const chunk = uploadGroup.slice(i, i + PASS2_CONCURRENCY);
+        await setSyncState((prev) => ({
+          ...prev,
+          ...options.trackRemaining ? { pendingCount: remaining } : {},
+          statusMessage: `${options.labelPrefix ?? "Capturing"} ${chunk.length} post(s) simultaneously (${prev.detailedCount} detailed)...`
+        }));
+        const fetchedDetails = await Promise.all(
+          chunk.map(async (target) => {
+            try {
+              return await chrome.tabs.sendMessage(tabId, {
+                type: "PASS2_FETCH_DETAIL",
+                url: target.url,
+                shortcode: target.shortcode
+              });
+            } catch {
+              return {
+                shortcode: target.shortcode,
+                url: target.url,
+                accessible: false,
+                error: "Tab communication lost during detail capture."
+              };
+            }
+          })
+        );
+        const blocked = fetchedDetails.find((d) => d.rateLimited || d.authBlocked);
+        if (blocked) {
+          const cleanPrefix = [
+            ...groupDetails,
+            ...fetchedDetails.filter((d) => !d.rateLimited && !d.authBlocked)
+          ];
+          if (cleanPrefix.length > 0) {
+            await sendDetailsBatchToIngest(config, cleanPrefix);
+          }
+          await setSyncState({
+            status: "error",
+            ...options.trackRemaining ? { pendingCount: remaining } : {},
+            lastError: blocked.error ?? "Instagram interrupted detail capture.",
+            statusMessage: "Sync halted safely to protect your account."
+          });
+          return "halted";
+        }
+        groupDetails.push(...fetchedDetails);
+        if (!stopRequested && i + PASS2_CONCURRENCY < uploadGroup.length) {
+          await sleep(
+            PASS2_BATCH_DELAY_MS + Math.floor(Math.random() * PASS2_BATCH_JITTER_MS)
+          );
+        }
+      }
+      if (groupDetails.length === 0) {
+        continue;
+      }
+      const uploadRes = await sendDetailsBatchToIngest(config, groupDetails);
+      remaining = Math.max(0, remaining - groupDetails.length);
+      if (uploadRes.fatalAuthError) {
+        await setSyncState({
+          status: "error",
+          ...options.trackRemaining ? { pendingCount: remaining } : {},
+          lastError: uploadRes.error ?? "Invalid pairing token.",
+          statusMessage: "Sync stopped: invalid pairing token."
+        });
+        return "halted";
+      }
+      if (!uploadRes.ok) {
+        await setSyncState((prev) => ({
+          ...prev,
+          ...options.trackRemaining ? { pendingCount: remaining } : {},
+          failedCount: prev.failedCount + groupDetails.length,
+          failedDetails: [...prev.failedDetails, ...groupDetails],
+          lastError: uploadRes.error ?? prev.lastError
+        }));
+      } else {
+        await setSyncState((prev) => ({
+          ...prev,
+          ...options.trackRemaining ? { pendingCount: remaining } : {},
+          detailedCount: prev.detailedCount + uploadRes.updated,
+          failedCount: prev.failedCount + uploadRes.markedFailed,
+          mediaDownloadedCount: prev.mediaDownloadedCount + uploadRes.mediaDownloaded,
+          mediaFailedCount: prev.mediaFailedCount + uploadRes.mediaFailed,
+          statusMessage: `${options.labelPrefix ?? "Captured"} ${prev.detailedCount + uploadRes.updated} post(s) detailed...`
+        }));
+      }
+      if (!stopRequested && u + PASS2_UPLOAD_CHUNK < targets.length) {
+        await sleep(
+          PASS2_BATCH_DELAY_MS + Math.floor(Math.random() * PASS2_BATCH_JITTER_MS)
+        );
+      }
+    }
+    return "ok";
+  }
+  async function runPass1Sync() {
+    if (syncLoopActive) return;
+    syncLoopActive = true;
+    stopRequested = false;
+    try {
+      const config = await getConfig();
+      if (!config.pairingToken) {
+        await setSyncState({
+          status: "error",
+          lastError: "Missing pairing token. Paste your pairing token first.",
+          statusMessage: "Pairing token required before syncing."
+        });
+        return;
+      }
+      const tab = await findActiveInstagramTab();
+      if (!tab?.id) {
+        await setSyncState({
+          status: "error",
+          lastError: "No open instagram.com tab found.",
+          statusMessage: "Open instagram.com and navigate to your Saved page."
+        });
+        return;
+      }
+      const initialContext = await ensureContentScriptAndGetContext(tab.id);
+      if (!initialContext) {
+        await setSyncState({
+          status: "error",
+          lastError: "Could not connect to the Instagram tab. Reload the tab and try again.",
+          statusMessage: "Unable to read Instagram tab."
+        });
+        return;
+      }
+      if (!initialContext.isLoggedIn || initialContext.isBlockedOrRateLimited) {
+        await setSyncState({
+          status: "error",
+          lastError: initialContext.blockReason || "Instagram login or verification required in the browser.",
+          statusMessage: "Login or verification required on Instagram."
+        });
+        return;
+      }
+      if (!initialContext.isOnSavedPage) {
+        const checkRes = await fetch(
+          `${config.appUrl}/api/ingest/pending-details?limit=1`,
+          { headers: { Authorization: `Bearer ${config.pairingToken}` } }
+        ).catch(() => null);
+        const checkJson = checkRes?.ok ? await checkRes.json().catch(() => ({})) : null;
+        if (checkJson?.posts && checkJson.posts.length > 0) {
+          await runPass2DetailsInternal(false);
+          return;
+        }
+        await setSyncState({
+          status: "error",
+          lastError: "Please open your Instagram Saved page (e.g. instagram.com/your_username/saved/) before syncing.",
+          statusMessage: "Navigate to your Instagram Saved page first."
+        });
+        return;
+      }
+      const seenShortcodes = /* @__PURE__ */ new Set();
+      const detailedInSession = /* @__PURE__ */ new Set();
+      const knownPendingShortcodes = /* @__PURE__ */ new Set();
+      try {
+        const preRes = await fetch(
+          `${config.appUrl}/api/ingest/pending-details?limit=100`,
+          { headers: { Authorization: `Bearer ${config.pairingToken}` } }
+        );
+        if (preRes.ok) {
+          const preJson = await preRes.json();
+          for (const p of preJson.posts ?? []) {
+            if (p.shortcode) knownPendingShortcodes.add(p.shortcode);
+          }
+        }
+      } catch {
+      }
+      let pendingBuffer = [];
+      let consecutiveNoNew = 0;
+      let lastScrollHeight = 0;
+      let reachedEnd = false;
+      async function enrichBatchInline(batchPosts, insertedShortcodes) {
+        const insertedSet = new Set(insertedShortcodes);
+        const targets = batchPosts.filter(
+          (p) => !detailedInSession.has(p.shortcode) && (insertedSet.has(p.shortcode) || knownPendingShortcodes.has(p.shortcode))
+        );
+        if (targets.length === 0) return "ok";
+        for (const t of targets) {
+          detailedInSession.add(t.shortcode);
+          knownPendingShortcodes.delete(t.shortcode);
+        }
+        return fetchAndUploadDetailsConcurrent(tab.id, config, targets, {
+          trackRemaining: false,
+          labelPrefix: "Pass 2 (inline):"
+        });
+      }
+      await setSyncState({
+        status: "running",
+        discoveredCount: 0,
+        detailedCount: 0,
+        failedCount: 0,
+        pendingCount: 0,
+        insertedCount: 0,
+        skippedDuplicatesCount: 0,
+        mediaDownloadedCount: 0,
+        mediaFailedCount: 0,
+        reachedEnd: false,
+        collectionName: initialContext.collectionName,
+        statusMessage: initialContext.collectionName ? `Pass 1: Reading saved collection "${initialContext.collectionName}"...` : "Pass 1: Reading Instagram Saved grid...",
+        lastError: null,
+        failedBatches: [],
+        failedDetails: []
+      });
+      while (!stopRequested) {
+        let step;
+        try {
+          step = await chrome.tabs.sendMessage(tab.id, {
+            type: "PASS1_EXTRACT_AND_SCROLL",
+            scroll: true
+          });
+        } catch {
+          await setSyncState({
+            status: "error",
+            lastError: "Lost connection to the Instagram tab during sync.",
+            statusMessage: "Tab closed or navigated away during sync."
+          });
+          return;
+        }
+        if (step.context.isBlockedOrRateLimited || !step.context.isLoggedIn) {
+          if (pendingBuffer.length > 0) {
+            const flushRes = await sendBatchToIngest(config, pendingBuffer);
+            await setSyncState((prev) => ({
+              ...prev,
+              pendingCount: Math.max(0, prev.pendingCount - pendingBuffer.length),
+              insertedCount: prev.insertedCount + flushRes.inserted,
+              skippedDuplicatesCount: prev.skippedDuplicatesCount + flushRes.skippedDuplicates,
+              failedCount: prev.failedCount + (flushRes.ok ? flushRes.failed : pendingBuffer.length),
+              failedBatches: flushRes.ok ? prev.failedBatches : [...prev.failedBatches, pendingBuffer]
+            }));
+            pendingBuffer = [];
+          }
+          await setSyncState({
+            status: "error",
+            lastError: step.context.blockReason || "Instagram interrupted access or logged out.",
+            statusMessage: "Sync halted safely due to Instagram access prompt."
+          });
+          return;
+        }
+        if (!step.context.isOnSavedPage) {
+          await setSyncState({
+            status: "stopped",
+            lastError: "Navigated away from the Instagram Saved page.",
+            statusMessage: "Sync stopped because tab left the Saved page.",
+            reachedEnd: false
+          });
+          return;
+        }
+        let newlyDiscoveredInStep = 0;
+        for (const post of step.posts) {
+          if (!seenShortcodes.has(post.shortcode)) {
+            seenShortcodes.add(post.shortcode);
+            pendingBuffer.push(post);
+            newlyDiscoveredInStep += 1;
+          }
+        }
+        await setSyncState((prev) => ({
+          ...prev,
+          discoveredCount: seenShortcodes.size,
+          pendingCount: pendingBuffer.length,
+          collectionName: step.context.collectionName ?? prev.collectionName,
+          statusMessage: `Pass 1: Scanning grid... ${seenShortcodes.size} post(s) discovered.`
+        }));
+        while (pendingBuffer.length >= BATCH_SIZE && !stopRequested) {
+          const batch = pendingBuffer.slice(0, BATCH_SIZE);
+          pendingBuffer = pendingBuffer.slice(BATCH_SIZE);
+          const res = await sendBatchToIngest(config, batch);
+          if (res.fatalAuthError) {
+            await setSyncState((prev) => ({
+              ...prev,
+              status: "error",
+              pendingCount: pendingBuffer.length,
+              failedCount: prev.failedCount + batch.length,
+              failedBatches: [...prev.failedBatches, batch],
+              lastError: res.error ?? "Authentication failed",
+              statusMessage: "Sync stopped: invalid pairing token."
+            }));
+            return;
+          }
+          await setSyncState((prev) => ({
+            ...prev,
+            pendingCount: pendingBuffer.length,
+            insertedCount: prev.insertedCount + res.inserted,
+            skippedDuplicatesCount: prev.skippedDuplicatesCount + res.skippedDuplicates,
+            failedCount: prev.failedCount + (res.ok ? res.failed : batch.length),
+            failedBatches: res.ok ? prev.failedBatches : [...prev.failedBatches, batch],
+            lastError: res.ok ? prev.lastError : res.error ?? prev.lastError
+          }));
+          if (res.ok && !stopRequested) {
+            const inlineStatus = await enrichBatchInline(batch, res.insertedShortcodes);
+            if (inlineStatus === "halted") return;
+          }
+        }
+        if (stopRequested) break;
+        if (step.isLoading) {
+          consecutiveNoNew = 0;
+          await sleep(LOADING_WAIT_MS);
+          continue;
+        }
+        const heightUnchanged = step.scrollHeight === lastScrollHeight;
+        lastScrollHeight = step.scrollHeight;
+        if (newlyDiscoveredInStep === 0 && step.atBottom && heightUnchanged) {
+          consecutiveNoNew += 1;
+        } else if (newlyDiscoveredInStep > 0 || !heightUnchanged) {
+          consecutiveNoNew = 0;
+        } else {
+          consecutiveNoNew += 1;
+        }
+        if (consecutiveNoNew >= END_CONFIRM_THRESHOLD) {
+          reachedEnd = true;
+          break;
+        }
+        await sleep(jitteredDelay());
+      }
+      if (pendingBuffer.length > 0) {
+        const batch = pendingBuffer;
+        pendingBuffer = [];
+        const res = await sendBatchToIngest(config, batch);
+        if (res.fatalAuthError) {
+          await setSyncState((prev) => ({
+            ...prev,
+            status: "error",
+            pendingCount: 0,
+            failedCount: prev.failedCount + batch.length,
+            failedBatches: [...prev.failedBatches, batch],
+            lastError: res.error ?? "Authentication failed",
+            statusMessage: "Sync stopped: invalid pairing token."
+          }));
+          return;
+        }
+        await setSyncState((prev) => ({
+          ...prev,
+          pendingCount: 0,
+          insertedCount: prev.insertedCount + res.inserted,
+          skippedDuplicatesCount: prev.skippedDuplicatesCount + res.skippedDuplicates,
+          failedCount: prev.failedCount + (res.ok ? res.failed : batch.length),
+          failedBatches: res.ok ? prev.failedBatches : [...prev.failedBatches, batch],
+          lastError: res.ok ? prev.lastError : res.error ?? prev.lastError
+        }));
+        if (res.ok && !stopRequested) {
+          const inlineStatus = await enrichBatchInline(batch, res.insertedShortcodes);
+          if (inlineStatus === "halted") return;
+        }
+      }
+      if (stopRequested) {
+        await setSyncState((prev) => ({
+          ...prev,
+          status: "stopped",
+          reachedEnd: false,
+          pendingCount: 0,
+          statusMessage: `Pass 1 stopped by user. Discovered ${prev.discoveredCount} post(s) (end of collection not verified).`
+        }));
+        return;
+      }
+      await setSyncState((prev) => ({
+        ...prev,
+        reachedEnd,
+        pendingCount: 0,
+        statusMessage: `Pass 1 finished (${prev.discoveredCount} discovered). Starting Pass 2 for authors, captions & media...`
+      }));
+      await runPass2DetailsInternal(true);
+    } finally {
+      syncLoopActive = false;
+      stopRequested = false;
+    }
+  }
+  async function runPass2DetailsSync() {
+    if (syncLoopActive) return;
+    syncLoopActive = true;
+    stopRequested = false;
+    try {
+      await runPass2DetailsInternal(false);
+    } finally {
+      syncLoopActive = false;
+      stopRequested = false;
+    }
+  }
+  async function runPass2DetailsInternal(fromPass1) {
+    const config = await getConfig();
+    if (!config.pairingToken) {
+      await setSyncState({
+        status: "error",
+        lastError: "Missing pairing token. Paste your pairing token first.",
+        statusMessage: "Pairing token required before syncing details."
+      });
+      return;
+    }
+    const tab = await findActiveInstagramTab();
+    if (!tab?.id) {
+      await setSyncState({
+        status: "error",
+        lastError: "No open instagram.com tab found. Open instagram.com in Chrome first.",
+        statusMessage: "Open instagram.com before running Pass 2."
+      });
+      return;
+    }
+    const context = await ensureContentScriptAndGetContext(tab.id);
+    if (!context || !context.isLoggedIn || context.isBlockedOrRateLimited) {
+      await setSyncState({
+        status: "error",
+        lastError: context?.blockReason || "Could not access logged-in Instagram tab. Sign in manually first.",
+        statusMessage: "Instagram login or verification required."
+      });
+      return;
+    }
+    await setSyncState({
+      status: "running",
+      lastError: null,
+      statusMessage: "Pass 2: Fetching posts needing captions & media..."
+    });
+    const attemptedShortcodes = /* @__PURE__ */ new Set();
+    let anyProcessed = false;
+    while (!stopRequested) {
+      const pendingRes = await fetch(
+        `${config.appUrl}/api/ingest/pending-details?limit=50`,
+        {
+          headers: {
+            Authorization: `Bearer ${config.pairingToken}`
+          }
+        }
+      );
+      if (pendingRes.status === 401) {
+        await setSyncState({
+          status: "error",
+          lastError: "Pairing token is invalid or revoked.",
+          statusMessage: "Pass 2 stopped: invalid pairing token."
+        });
+        return;
+      }
+      if (!pendingRes.ok) {
+        await setSyncState({
+          status: "error",
+          lastError: `Failed to fetch pending posts (HTTP ${pendingRes.status}).`,
+          statusMessage: "Could not load posts needing detail."
+        });
+        return;
+      }
+      const pendingJson = await pendingRes.json();
+      const queue = (pendingJson.posts ?? []).filter(
+        (p) => Boolean(p.shortcode) && !attemptedShortcodes.has(p.shortcode)
+      );
+      if (queue.length === 0) {
+        if (!anyProcessed) {
+          await setSyncState((prev) => ({
+            ...prev,
+            status: prev.failedBatches.length > 0 ? "error" : "completed",
+            pendingCount: 0,
+            statusMessage: fromPass1 ? `Sync finished: ${prev.discoveredCount} discovered (${prev.insertedCount} new, ${prev.skippedDuplicatesCount} duplicates). All posts already detailed.` : "Pass 2: No posts currently need detail capture."
+          }));
+          return;
+        }
+        break;
+      }
+      anyProcessed = true;
+      for (const item of queue) {
+        attemptedShortcodes.add(item.shortcode);
+      }
+      const batchStatus = await fetchAndUploadDetailsConcurrent(tab.id, config, queue, {
+        trackRemaining: true,
+        labelPrefix: "Pass 2:"
+      });
+      if (batchStatus === "halted") return;
+    }
+    await setSyncState((prev) => ({
+      ...prev,
+      status: stopRequested ? "stopped" : prev.failedBatches.length > 0 || prev.failedDetails.length > 0 ? "error" : "completed",
+      pendingCount: 0,
+      statusMessage: stopRequested ? `Pass 2 stopped by user. ${prev.detailedCount} post(s) detailed.` : `Pass 2 finished: ${prev.detailedCount} detailed, ${prev.mediaDownloadedCount} media stored (${prev.mediaFailedCount} media failed).`
+    }));
+  }
+  async function retryFailedBatches() {
+    const config = await getConfig();
+    const state = await getSyncState();
+    if (!config.pairingToken) {
+      return setSyncState({
+        status: "error",
+        lastError: "Missing pairing token.",
+        statusMessage: "Enter a pairing token before retrying failed items."
+      });
+    }
+    if (state.failedBatches.length === 0 && state.failedDetails.length === 0) {
+      return setSyncState({
+        statusMessage: "No failed items to retry."
+      });
+    }
+    const remainingFailedBatches = [];
+    const remainingFailedDetails = [];
+    let recoveredInserted = 0;
+    let recoveredSkipped = 0;
+    let recoveredDetailed = 0;
+    let recoveredMediaDl = 0;
+    let recoveredMediaFail = 0;
+    let stillFailedCount = 0;
+    let lastError = null;
+    await setSyncState({
+      status: "running",
+      statusMessage: "Retrying failed Pass 1 & Pass 2 items..."
+    });
+    for (const batch of state.failedBatches) {
+      const res = await sendBatchToIngest(config, batch);
+      if (res.ok) {
+        recoveredInserted += res.inserted;
+        recoveredSkipped += res.skippedDuplicates;
+      } else {
+        remainingFailedBatches.push(batch);
+        stillFailedCount += batch.length;
+        lastError = res.error ?? "Retry failed";
+        if (res.fatalAuthError) break;
+      }
+    }
+    for (const detail of state.failedDetails) {
+      const res = await sendDetailToIngest(config, detail);
+      if (res.ok) {
+        recoveredDetailed += res.updated;
+        recoveredMediaDl += res.mediaDownloaded;
+        recoveredMediaFail += res.mediaFailed;
+      } else {
+        remainingFailedDetails.push(detail);
+        stillFailedCount += 1;
+        lastError = res.error ?? "Detail retry failed";
+        if (res.fatalAuthError) break;
+      }
+    }
+    return setSyncState((prev) => ({
+      ...prev,
+      status: remainingFailedBatches.length > 0 || remainingFailedDetails.length > 0 ? "error" : "completed",
+      insertedCount: prev.insertedCount + recoveredInserted,
+      skippedDuplicatesCount: prev.skippedDuplicatesCount + recoveredSkipped,
+      detailedCount: prev.detailedCount + recoveredDetailed,
+      mediaDownloadedCount: prev.mediaDownloadedCount + recoveredMediaDl,
+      mediaFailedCount: prev.mediaFailedCount + recoveredMediaFail,
+      failedCount: stillFailedCount,
+      failedBatches: remainingFailedBatches,
+      failedDetails: remainingFailedDetails,
+      lastError,
+      statusMessage: stillFailedCount === 0 ? "All failed items retried successfully." : `${stillFailedCount} item(s) still failed.`
+    }));
+  }
+  async function detectActiveTabPlatform() {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs[0];
+    if (!tab?.url) return null;
+    let host = "";
+    try {
+      host = new URL(tab.url).hostname.replace(/^www\./, "").toLowerCase();
+    } catch {
+      return null;
+    }
+    let platform = "web";
+    if (host === "instagram.com" || host === "m.instagram.com") platform = "instagram";
+    else if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be") {
+      platform = "youtube";
+    } else if (host === "x.com" || host === "twitter.com" || host === "mobile.twitter.com") {
+      platform = "x";
+    } else if (host === "reddit.com" || host === "old.reddit.com") {
+      platform = "reddit";
+    } else if (host === "linkedin.com" || host.endsWith(".linkedin.com")) {
+      platform = "linkedin";
+    }
+    return {
+      platform,
+      url: tab.url,
+      title: tab.title || tab.url,
+      supportedForQuickSave: platform !== "web"
+    };
+  }
+  async function saveCurrentActiveTabPost(collectionOverride) {
+    const config = await getConfig();
+    if (!config.pairingToken) {
+      return {
+        ok: false,
+        message: "Save your Pairing Token above first."
+      };
+    }
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs[0];
+    if (!tab?.id || !tab.url) {
+      return { ok: false, message: "No active browser tab found." };
+    }
+    let capture = null;
+    try {
+      capture = await chrome.tabs.sendMessage(tab.id, {
+        type: "CAPTURE_CURRENT_POST"
+      });
+    } catch {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ["dist/content.js"]
+        });
+        capture = await chrome.tabs.sendMessage(tab.id, {
+          type: "CAPTURE_CURRENT_POST"
+        });
+      } catch {
+        capture = null;
+      }
+    }
+    if (!capture || !capture.supported) {
+      return {
+        ok: false,
+        message: capture?.error || "Open a post on YouTube, X, Reddit, LinkedIn, or Instagram to capture it."
+      };
+    }
+    const payload = {
+      posts: [
+        {
+          shortcode: capture.shortcode,
+          source_platform: capture.source_platform,
+          url: capture.url,
+          post_type: capture.post_type ?? null,
+          author_handle: capture.author_handle ?? null,
+          caption: capture.caption ?? null,
+          posted_at: capture.posted_at ?? null,
+          saved_collection: collectionOverride?.trim() || capture.saved_collection || null,
+          thumbnail_url: capture.thumbnail_url ?? null,
+          media: capture.media,
+          status: "captured",
+          metadata: capture.metadata ?? {}
+        }
+      ]
+    };
+    const res = await fetch(`${config.appUrl}/api/ingest`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.pairingToken}`
+      },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        message: json.error || `Ingest failed (HTTP ${res.status})`
+      };
+    }
+    if ((json.inserted ?? 0) > 0) {
+      return {
+        ok: true,
+        message: `Saved ${capture.source_platform} post to Second Brain!`
+      };
+    }
+    if ((json.skipped_duplicates ?? 0) > 0) {
+      return {
+        ok: true,
+        message: `Already in your Second Brain (${capture.source_platform} duplicate skipped).`
+      };
+    }
+    return { ok: false, message: "Post could not be ingested." };
+  }
+  chrome.runtime.onMessage.addListener(
+    (message, _sender, sendResponse) => {
+      void (async () => {
+        try {
+          switch (message.type) {
+            case "GET_CONFIG": {
+              const config = await getConfig();
+              sendResponse({
+                appUrl: config.appUrl,
+                hasToken: Boolean(config.pairingToken),
+                tokenPreview: config.pairingToken ? `${config.pairingToken.slice(0, 12)}...${config.pairingToken.slice(-4)}` : null
+              });
+              break;
+            }
+            case "SAVE_CONFIG": {
+              const saved = await saveConfig({
+                appUrl: message.appUrl,
+                pairingToken: message.pairingToken
+              });
+              sendResponse({
+                ok: true,
+                appUrl: saved.appUrl,
+                hasToken: Boolean(saved.pairingToken),
+                tokenPreview: saved.pairingToken ? `${saved.pairingToken.slice(0, 12)}...${saved.pairingToken.slice(-4)}` : null
+              });
+              break;
+            }
+            case "GET_SYNC_STATUS": {
+              const state = await getSyncState();
+              const [tab, activeTabInfo] = await Promise.all([
+                findActiveInstagramTab(),
+                detectActiveTabPlatform()
+              ]);
+              const context = tab?.id ? await ensureContentScriptAndGetContext(tab.id) : null;
+              sendResponse({ state, pageContext: context, activeTabInfo });
+              break;
+            }
+            case "SAVE_CURRENT_TAB_POST": {
+              const result = await saveCurrentActiveTabPost(message.collection);
+              sendResponse(result);
+              break;
+            }
+            case "OPEN_SAVED_PAGE": {
+              const tab = await findActiveInstagramTab();
+              const savedUrl = "https://www.instagram.com/saved/";
+              if (tab?.id) {
+                await chrome.tabs.update(tab.id, { url: savedUrl, active: true });
+              } else {
+                await chrome.tabs.create({ url: savedUrl, active: true });
+              }
+              sendResponse({ ok: true });
+              break;
+            }
+            case "START_SYNC": {
+              void runPass1Sync();
+              const state = await getSyncState();
+              sendResponse({ ok: true, state });
+              break;
+            }
+            case "START_PASS2": {
+              void runPass2DetailsSync();
+              const state = await getSyncState();
+              sendResponse({ ok: true, state });
+              break;
+            }
+            case "STOP_SYNC": {
+              stopRequested = true;
+              const state = await setSyncState((prev) => ({
+                ...prev,
+                status: prev.status === "running" ? "stopping" : prev.status,
+                statusMessage: "Stopping sync after current step..."
+              }));
+              sendResponse({ ok: true, state });
+              break;
+            }
+            case "RETRY_FAILED": {
+              const state = await retryFailedBatches();
+              sendResponse({ ok: true, state });
+              break;
+            }
+            case "RESET_PROGRESS": {
+              if (!syncLoopActive) {
+                const state = await setSyncState({ ...DEFAULT_STATE });
+                sendResponse({ ok: true, state });
+              } else {
+                sendResponse({ ok: false, error: "Stop active sync before resetting." });
+              }
+              break;
+            }
+          }
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : "Extension error"
+          });
+        }
+      })();
+      return true;
+    }
+  );
+})();

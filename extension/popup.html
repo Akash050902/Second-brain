@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Second Brain Sync</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header class="header">
+        <div>
+          <h1>Second Brain</h1>
+          <p class="subtitle">Read-only multi-platform sync · IG, YT, X, Reddit, LinkedIn</p>
+        </div>
+        <span id="status-badge" class="badge badge-idle">idle</span>
+      </header>
+
+      <section class="card" id="pairing-section">
+        <div class="card-header">
+          <span class="card-title">Connection</span>
+          <button type="button" id="toggle-pairing-btn" class="link-btn">Edit</button>
+        </div>
+        <div id="pairing-summary" class="muted hidden"></div>
+        <form id="pairing-form" class="form">
+          <label class="field">
+            <span>Web App URL</span>
+            <input id="app-url" type="url" placeholder="http://localhost:3000" required />
+          </label>
+          <label class="field">
+            <span>Pairing Token</span>
+            <input
+              id="pairing-token"
+              type="password"
+              placeholder="Paste sb_pair_... token from Settings"
+              autocomplete="off"
+            />
+          </label>
+          <button type="submit" class="btn btn-secondary">Save Pairing</button>
+        </form>
+      </section>
+
+      <section class="card" id="quick-save-section">
+        <div class="card-header">
+          <span class="card-title">Quick Save Current Post</span>
+          <span id="platform-pill" class="pill">detecting</span>
+        </div>
+        <p id="quick-save-hint" class="muted">
+          Works on YouTube, X, Reddit, LinkedIn, or an open Instagram post.
+        </p>
+        <div class="form" style="margin-top: 6px;">
+          <input
+            id="quick-collection-input"
+            type="text"
+            placeholder="Optional collection tag"
+            style="width: 100%; padding: 6px 8px; border: 1px solid #d4d4d8; border-radius: 6px; font-size: 12px;"
+          />
+          <button type="button" id="save-current-btn" class="btn btn-primary">
+            Save Current Post
+          </button>
+        </div>
+        <p id="quick-save-result" class="status-msg hidden" style="margin-top: 6px;"></p>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <span class="card-title">Instagram Saved Page</span>
+          <button type="button" id="open-saved-btn" class="link-btn">
+            Open Saved
+          </button>
+        </div>
+        <p id="page-context-text" class="muted">Checking active Instagram tab...</p>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <span class="card-title">Sync Progress</span>
+          <span id="collection-pill" class="pill hidden"></span>
+        </div>
+
+        <ul class="metrics">
+          <li>
+            <strong id="metric-discovered">0</strong>
+            <span>posts discovered</span>
+          </li>
+          <li>
+            <strong id="metric-detailed">0</strong>
+            <span>posts detailed</span>
+          </li>
+          <li>
+            <strong id="metric-failed">0</strong>
+            <span>posts failed</span>
+          </li>
+          <li>
+            <strong id="metric-pending">0</strong>
+            <span>posts pending</span>
+          </li>
+        </ul>
+
+        <p id="ingest-summary" class="muted small"></p>
+        <p id="status-message" class="status-msg"></p>
+        <p id="error-box" class="error-box hidden"></p>
+
+        <div class="actions">
+          <button type="button" id="start-btn" class="btn btn-primary">
+            Sync Saved Posts
+          </button>
+          <button type="button" id="stop-btn" class="btn btn-danger hidden">
+            Stop Sync
+          </button>
+          <button type="button" id="retry-btn" class="btn btn-secondary hidden">
+            Retry Failed
+          </button>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <button type="button" id="view-library-btn" class="link-btn">
+          View Library &amp; Sync Status →
+        </button>
+        <button type="button" id="reset-btn" class="link-btn muted">
+          Reset Counters
+        </button>
+      </footer>
+    </div>
+
+    <script src="dist/popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,417 @@
+"use client";
+
+import { useRef, useState } from "react";
+import Link from "next/link";
+import {
+  Upload,
+  FileJson,
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  RotateCcw,
+  Link2,
+} from "lucide-react";
+import type { ImportSummary } from "@/lib/import/service";
+
+export function ImportUploader() {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<ImportSummary | null>(null);
+
+  // Quick Save URLs state
+  const [urlsText, setUrlsText] = useState("");
+  const [quickCollection, setQuickCollection] = useState("");
+  const [savingUrls, setSavingUrls] = useState(false);
+  const [urlResultMsg, setUrlResultMsg] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
+
+  function addFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setError(null);
+    const incoming = Array.from(fileList);
+    setFiles((prev) => {
+      const existingNames = new Set(prev.map((f) => `${f.name}:${f.size}`));
+      const unique = incoming.filter(
+        (f) => !existingNames.has(`${f.name}:${f.size}`)
+      );
+      return [...prev, ...unique].slice(0, 10);
+    });
+  }
+
+  function removeFile(index: number) {
+    setFiles((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function resetAll() {
+    setFiles([]);
+    setError(null);
+    setSummary(null);
+    if (inputRef.current) {
+      inputRef.current.value = "";
+    }
+  }
+
+  async function handleImport() {
+    if (files.length === 0) {
+      setError("Select at least one Instagram JSON export file first.");
+      return;
+    }
+
+    setUploading(true);
+    setError(null);
+    setSummary(null);
+
+    try {
+      const formData = new FormData();
+      for (const file of files) {
+        formData.append("files", file);
+      }
+
+      const res = await fetch("/api/import", {
+        method: "POST",
+        body: formData,
+      });
+
+      const json = (await res.json()) as ImportSummary & { error?: string };
+      if (!res.ok) {
+        setError(json.error ?? "Import failed.");
+        return;
+      }
+
+      setSummary(json);
+    } catch {
+      setError("Network error while uploading export file(s).");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleQuickSaveUrls(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const urls = urlsText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (urls.length === 0) {
+      setUrlError("Paste one or more http(s) URLs first.");
+      return;
+    }
+
+    setSavingUrls(true);
+    setUrlError(null);
+    setUrlResultMsg(null);
+    try {
+      const res = await fetch("/api/ingest/url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          urls,
+          saved_collection: quickCollection.trim() || null,
+          downloadMedia: true,
+        }),
+      });
+      const json = (await res.json()) as {
+        ingest?: { inserted: number; skipped_duplicates: number; failed: number };
+        mediaStored?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.ingest) {
+        setUrlError(json.error ?? "Failed to save URL(s).");
+        return;
+      }
+      setUrlResultMsg(
+        `Saved ${json.ingest.inserted} new item(s), ${json.ingest.skipped_duplicates} duplicate(s) skipped, ${json.mediaStored ?? 0} thumbnail/media stored.`
+      );
+      if (json.ingest.inserted > 0) setUrlsText("");
+    } catch {
+      setUrlError("Network error while saving URL(s).");
+    } finally {
+      setSavingUrls(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Quick Save Links Across Platforms */}
+      <div className="rounded-xl border border-zinc-200 bg-white p-6">
+        <div className="pb-4 border-b border-zinc-100">
+          <div className="flex items-center gap-2">
+            <Link2 className="h-4 w-4 text-zinc-700" />
+            <h2 className="text-sm font-semibold text-zinc-900">
+              Quick Save URLs (YouTube, X, Reddit, LinkedIn, Instagram, Web)
+            </h2>
+          </div>
+          <p className="mt-1 text-xs text-zinc-500">
+            Paste one or more URLs (one per line). Public metadata &amp; thumbnails
+            are fetched automatically via official oEmbed / JSON endpoints where
+            available; private or auth-walled posts are saved as{" "}
+            <code className="font-mono">needs_detail</code> (or use the Chrome
+            extension directly from the open tab).
+          </p>
+        </div>
+
+        <form onSubmit={handleQuickSaveUrls} className="mt-4 space-y-3">
+          <textarea
+            rows={3}
+            value={urlsText}
+            onChange={(e) => setUrlsText(e.target.value)}
+            placeholder={
+              "https://www.youtube.com/watch?v=...\nhttps://x.com/user/status/...\nhttps://www.reddit.com/r/.../comments/...\nhttps://www.linkedin.com/posts/..."
+            }
+            className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
+          />
+
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="text"
+              value={quickCollection}
+              onChange={(e) => setQuickCollection(e.target.value)}
+              placeholder="Optional collection tag (e.g. AI Research)"
+              className="flex-1 min-w-[200px] rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400"
+            />
+            <button
+              type="submit"
+              disabled={savingUrls || !urlsText.trim()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span>{savingUrls ? "Saving..." : "Save URLs to Library"}</span>
+            </button>
+          </div>
+
+          {urlResultMsg ? (
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+              {urlResultMsg}
+            </p>
+          ) : null}
+          {urlError ? (
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {urlError}
+            </p>
+          ) : null}
+        </form>
+      </div>
+
+      <div className="rounded-xl border border-zinc-200 bg-white p-6">
+        <div className="pb-4 border-b border-zinc-100">
+          <h2 className="text-sm font-semibold text-zinc-900">
+            Upload Official Platform Data Exports
+          </h2>
+          <p className="mt-1 text-xs text-zinc-500">
+            Supports <strong>Instagram</strong> (<code className="font-mono">saved_posts.json</code> /{" "}
+            <code className="font-mono">saved_collections.json</code>),{" "}
+            <strong>YouTube Takeout</strong> (<code className="font-mono">.csv</code> playlists &amp;{" "}
+            <code className="font-mono">.json</code> history),{" "}
+            <strong>Reddit</strong> (<code className="font-mono">saved_posts.csv</code>),{" "}
+            <strong>X / Twitter Archive</strong> (<code className="font-mono">bookmarks.js</code> /{" "}
+            <code className="font-mono">like.js</code>),{" "}
+            <strong>LinkedIn</strong> (<code className="font-mono">Saved Items.csv</code> /{" "}
+            <code className="font-mono">Shares.csv</code>), or plain{" "}
+            <code className="font-mono">.txt</code> URL lists.
+          </p>
+        </div>
+
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            addFiles(e.dataTransfer.files);
+          }}
+          onClick={() => inputRef.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              inputRef.current?.click();
+            }
+          }}
+          className={`mt-4 flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition cursor-pointer ${
+            dragging
+              ? "border-zinc-900 bg-zinc-50"
+              : "border-zinc-200 hover:border-zinc-400 hover:bg-zinc-50/50"
+          }`}
+        >
+          <Upload className="h-6 w-6 text-zinc-400 mb-2" />
+          <p className="text-sm font-medium text-zinc-800">
+            Drop export files here, or click to browse
+          </p>
+          <p className="mt-1 text-xs text-zinc-400">
+            Supports <code className="font-mono">.json</code>,{" "}
+            <code className="font-mono">.csv</code>,{" "}
+            <code className="font-mono">.js</code>, and{" "}
+            <code className="font-mono">.txt</code> up to 10 MB each (max 10 files)
+          </p>
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".json,.csv,.js,.txt,application/json,text/csv,text/plain"
+            multiple
+            onChange={(e) => addFiles(e.target.files)}
+            className="hidden"
+          />
+        </div>
+
+        {files.length > 0 ? (
+          <div className="mt-4 space-y-2">
+            <div className="text-xs font-medium text-zinc-700">
+              Selected Files ({files.length})
+            </div>
+            <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200">
+              {files.map((file, idx) => (
+                <li
+                  key={`${file.name}-${idx}`}
+                  className="flex items-center justify-between px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileJson className="h-4 w-4 text-zinc-500 shrink-0" />
+                    <span className="font-mono text-zinc-800 truncate">
+                      {file.name}
+                    </span>
+                    <span className="text-zinc-400 shrink-0">
+                      ({(file.size / 1024).toFixed(1)} KB)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeFile(idx)}
+                    aria-label={`Remove ${file.name}`}
+                    className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-semibold">Parsing / Import Error</div>
+              <div className="mt-0.5">{error}</div>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleImport}
+            disabled={uploading || files.length === 0}
+            className="inline-flex items-center gap-2 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{uploading ? "Importing..." : "Import Saved Posts"}</span>
+          </button>
+
+          {files.length > 0 || summary || error ? (
+            <button
+              type="button"
+              onClick={resetAll}
+              disabled={uploading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Clear &amp; Retry</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {summary ? (
+        <div className="rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <h3 className="text-sm font-semibold text-zinc-900">
+                Import Summary
+              </h3>
+            </div>
+            <Link
+              href="/library"
+              className="text-xs font-medium text-zinc-900 underline underline-offset-2"
+            >
+              View in Library →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2.5">
+              <div className="text-[11px] text-zinc-500">Imported</div>
+              <div className="text-lg font-semibold text-emerald-700 font-mono">
+                {summary.imported}
+              </div>
+            </div>
+            <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2.5">
+              <div className="text-[11px] text-zinc-500">Needs Detail</div>
+              <div className="text-lg font-semibold text-amber-600 font-mono">
+                {summary.needs_detail_count}
+              </div>
+            </div>
+            <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2.5">
+              <div className="text-[11px] text-zinc-500">Duplicated</div>
+              <div className="text-lg font-semibold text-zinc-700 font-mono">
+                {summary.duplicated}
+              </div>
+            </div>
+            <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2.5">
+              <div className="text-[11px] text-zinc-500">Skipped</div>
+              <div className="text-lg font-semibold text-zinc-500 font-mono">
+                {summary.skipped}
+              </div>
+            </div>
+            <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2.5">
+              <div className="text-[11px] text-zinc-500">Failed</div>
+              <div className="text-lg font-semibold text-red-600 font-mono">
+                {summary.failed}
+              </div>
+            </div>
+          </div>
+
+          {summary.issues.length > 0 ? (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-zinc-700">
+                Parsing Notes &amp; Record Issues ({summary.issues.length})
+              </div>
+              <div className="max-h-52 overflow-y-auto rounded-lg border border-zinc-200 divide-y divide-zinc-100">
+                {summary.issues.map((issue, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-start justify-between gap-3 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span
+                        className={`inline-block rounded px-1.5 py-0.5 font-mono text-[10px] mr-2 ${
+                          issue.kind === "failed"
+                            ? "bg-red-50 text-red-700"
+                            : "bg-zinc-100 text-zinc-600"
+                        }`}
+                      >
+                        {issue.kind}
+                      </span>
+                      <span className="text-zinc-800">{issue.reason}</span>
+                    </div>
+                    <span className="font-mono text-[10px] text-zinc-400 whitespace-nowrap">
+                      {issue.sourceFile} #{issue.recordIndex + 1}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
