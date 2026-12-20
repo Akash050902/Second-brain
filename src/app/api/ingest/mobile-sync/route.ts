@@ -71,6 +71,9 @@ export async function POST(request: NextRequest) {
       supabase,
       userId: user.id,
     });
+    console.info(
+      `[mobile-sync] user=${user.id} raw=${rawItems.length} valid=${validItems.length} inserted=${result.inserted} updated=${result.updated_existing ?? 0} dup=${result.skipped_duplicates} failed=${result.failed + validationErrors.length}`
+    );
     return NextResponse.json({
       ...result,
       total: rawItems.length,
@@ -78,6 +81,7 @@ export async function POST(request: NextRequest) {
       errors: [...validationErrors, ...result.errors],
     });
   } catch (err) {
+    console.error("[mobile-sync] failed:", err);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Mobile sync failed" },
       { status: 500 }

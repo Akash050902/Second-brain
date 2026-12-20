@@ -74,11 +74,16 @@ public class SecondBrainNativePlugin extends Plugin {
         try {
             // Use JSArray(String) directly; JSArray.from(JSONArray) returns null on Android org.json
             JSArray jsPosts = new JSArray(rawPostsJson);
+            String diag = data.getStringExtra(InstagramSyncActivity.EXTRA_DIAG_MESSAGE);
             JSObject ret = new JSObject();
             ret.put("cancelled", false);
             ret.put("discovered", jsPosts.length());
             ret.put("posts", jsPosts);
-            ret.put("message", "Captured " + jsPosts.length() + " saved item(s) from Instagram.");
+            if (jsPosts.length() == 0 && diag != null && !diag.isEmpty()) {
+                ret.put("message", "Captured 0 saved item(s) (" + diag + ").");
+            } else {
+                ret.put("message", "Captured " + jsPosts.length() + " saved item(s) from Instagram.");
+            }
             call.resolve(ret);
         } catch (Exception ex) {
             call.reject("Failed to parse captured Instagram posts: " + ex.getMessage());
