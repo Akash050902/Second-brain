@@ -84,6 +84,8 @@ export async function runAutomatedSyncPipeline(
 
   latestCounts = startJson.counts;
 
+  let consecutiveZeroSuccess = 0;
+
   // Phase 1: Batch AI transcription & multimodal analysis
   for (let round = 0; round < 250; round++) {
     if (options.shouldStop?.()) {
@@ -135,11 +137,68 @@ export async function runAutomatedSyncPipeline(
       transcribedSucceeded += stepJson.runSummary.succeeded;
       transcribedFailed += stepJson.runSummary.failed;
       estimatedCostUsd += stepJson.runSummary.totalEstimatedCostUsd ?? 0;
+
+      if (stepJson.runSummary.succeeded === 0 && stepJson.runSummary.failed > 0) {
+        consecutiveZeroSuccess += 1;
+        if (consecutiveZeroSuccess >= 2) {
+          emit(
+            "stopped",
+            `Paused early after OpenRouter quota/credit errors (${transcribedSucceeded} transcribed, ${transcribedFailed} failed). Wait a moment or add credits, then tap Retry Failed & Automate.`,
+            latestCounts
+          );
+          break;
+        }
+      } else {
+        consecutiveZeroSuccess = 0;
+      }
+
       if (stepJson.runSummary.processed === 0 && (latestCounts?.pendingJobs ?? 0) === 0) {
         break;
       }
     } else {
       break;
+    }
+  }
+
+  // Cooldown recovery pass if there were isolated transient failures alongside successes
+  if (
+    transcribedFailed > 0 &&
+    consecutiveZeroSuccess === 0 &&
+    !options.shouldStop?.()
+  ) {
+    emit(
+      "transcribing",
+      "Cooling down 3s and auto-retrying transient failed items...",
+      latestCounts
+    );
+    await new Promise((r) => setTimeout(r, 3000));
+
+    const retryStartRes = await fetch("/api/sync/automate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "start", retryFailed: true }),
+    });
+    if (retryStartRes.ok) {
+      const retryStepRes = await fetch("/api/sync/automate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "step", concurrency: 1, maxJobs: 4 }),
+      });
+      if (retryStepRes.ok) {
+        const retryJson = (await retryStepRes.json()) as {
+          runSummary?: { succeeded: number; failed: number; totalEstimatedCostUsd: number };
+          counts?: PipelineCountsSnapshot;
+        };
+        if (retryJson.runSummary) {
+          transcribedSucceeded += retryJson.runSummary.succeeded;
+          transcribedFailed = Math.max(
+            0,
+            transcribedFailed - retryJson.runSummary.succeeded
+          );
+          estimatedCostUsd += retryJson.runSummary.totalEstimatedCostUsd ?? 0;
+        }
+        latestCounts = retryJson.counts ?? latestCounts;
+      }
     }
   }
 

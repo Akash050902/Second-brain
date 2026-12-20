@@ -61,7 +61,7 @@ function isCaptionRichEnoughForStage1(
   }
 
   const wordCount = caption.split(/\s+/).filter(Boolean).length;
-  return caption.length >= 320 && wordCount >= 45;
+  return caption.length >= 200 && wordCount >= 30;
 }
 
 async function downloadStorageBuffer(
@@ -239,6 +239,7 @@ async function processSingleJob(
     const provider = getAIAnalysisProvider();
     let aiResult: ProviderAnalysisResult;
     let stage: WorkerRunItemResult["stage"];
+    const hasCaption = Boolean(post.caption?.trim());
 
     if (
       isCaptionRichEnoughForStage1(
@@ -267,20 +268,44 @@ async function processSingleJob(
       }
 
       if (videoBuf) {
-        stage = "video";
-        aiResult = await provider.analyzeVideo(
-          ctx,
-          {
-            buffer: videoBuf,
-            mimeType: videoRow.mime_type ?? "video/mp4",
-            position: videoRow.position,
-          },
-          thumbInput
-        );
+        try {
+          stage = "video";
+          aiResult = await provider.analyzeVideo(
+            ctx,
+            {
+              buffer: videoBuf,
+              mimeType: videoRow.mime_type ?? "video/mp4",
+              position: videoRow.position,
+            },
+            thumbInput
+          );
+        } catch (videoErr) {
+          if (thumbInput) {
+            try {
+              stage = "image";
+              aiResult = await provider.analyzeImage(ctx, thumbInput);
+            } catch {
+              if (!hasCaption) throw videoErr;
+              stage = "caption";
+              aiResult = await provider.analyzeCaption(ctx);
+            }
+          } else if (hasCaption) {
+            stage = "caption";
+            aiResult = await provider.analyzeCaption(ctx);
+          } else {
+            throw videoErr;
+          }
+        }
       } else if (thumbInput) {
-        stage = "image";
-        aiResult = await provider.analyzeImage(ctx, thumbInput);
-      } else if (post.caption?.trim()) {
+        try {
+          stage = "image";
+          aiResult = await provider.analyzeImage(ctx, thumbInput);
+        } catch (thumbErr) {
+          if (!hasCaption) throw thumbErr;
+          stage = "caption";
+          aiResult = await provider.analyzeCaption(ctx);
+        }
+      } else if (hasCaption) {
         stage = "caption";
         aiResult = await provider.analyzeCaption(ctx);
       } else {
@@ -301,12 +326,29 @@ async function processSingleJob(
         }
       }
       if (slides.length > 1) {
-        stage = "carousel";
-        aiResult = await provider.analyzeCarousel(ctx, slides);
+        try {
+          stage = "carousel";
+          aiResult = await provider.analyzeCarousel(ctx, slides);
+        } catch (carouselErr) {
+          try {
+            stage = "image";
+            aiResult = await provider.analyzeImage(ctx, slides[0]!);
+          } catch {
+            if (!hasCaption) throw carouselErr;
+            stage = "caption";
+            aiResult = await provider.analyzeCaption(ctx);
+          }
+        }
       } else if (slides.length === 1) {
-        stage = "image";
-        aiResult = await provider.analyzeImage(ctx, slides[0]!);
-      } else if (post.caption?.trim()) {
+        try {
+          stage = "image";
+          aiResult = await provider.analyzeImage(ctx, slides[0]!);
+        } catch (imgErr) {
+          if (!hasCaption) throw imgErr;
+          stage = "caption";
+          aiResult = await provider.analyzeCaption(ctx);
+        }
+      } else if (hasCaption) {
         stage = "caption";
         aiResult = await provider.analyzeCaption(ctx);
       } else {
@@ -316,19 +358,25 @@ async function processSingleJob(
       const imgRow = storedImages[0] ?? storedThumbnails[0]!;
       const buf = await downloadStorageBuffer(imgRow.storage_path!);
       if (buf) {
-        stage = "image";
-        aiResult = await provider.analyzeImage(ctx, {
-          buffer: buf,
-          mimeType: imgRow.mime_type ?? "image/jpeg",
-          position: imgRow.position,
-        });
-      } else if (post.caption?.trim()) {
+        try {
+          stage = "image";
+          aiResult = await provider.analyzeImage(ctx, {
+            buffer: buf,
+            mimeType: imgRow.mime_type ?? "image/jpeg",
+            position: imgRow.position,
+          });
+        } catch (imgErr) {
+          if (!hasCaption) throw imgErr;
+          stage = "caption";
+          aiResult = await provider.analyzeCaption(ctx);
+        }
+      } else if (hasCaption) {
         stage = "caption";
         aiResult = await provider.analyzeCaption(ctx);
       } else {
         throw new Error("Image could not be read from storage and caption is empty.");
       }
-    } else if (post.caption?.trim()) {
+    } else if (hasCaption) {
       stage = "caption";
       aiResult = await provider.analyzeCaption(ctx);
     } else {
