@@ -3,7 +3,34 @@ import { z } from "zod";
 import { estimateCostUsd, getServerEnv } from "@/lib/env";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-const MAX_RETRIES = 3;
+const MAX_RETRIES = 4;
+
+// Serialize in-process OpenRouter requests so concurrent worker promises do not
+// stack credit reservations for multiple in-flight requests at the same time.
+let openRouterQueue: Promise<void> = Promise.resolve();
+
+async function runSerializedOpenRouter<R>(fn: () => Promise<R>): Promise<R> {
+  const prev = openRouterQueue;
+  let release!: () => void;
+  openRouterQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+function isInFlightCreditMessage(msg: string): boolean {
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes("in-flight") ||
+    lower.includes("exceed your available credits") ||
+    lower.includes("can only afford")
+  );
+}
 
 function stripJsonFence(text: string): string {
   const trimmed = text.trim();
@@ -43,40 +70,43 @@ export async function generateStructuredOpenRouterJson<T>(options: {
 
   const model = (options.model ?? env.openrouterModel).trim() || "google/gemini-3.5-flash-lite";
   const timeoutMs = options.timeoutMs ?? 40_000;
-  let maxTokens = options.maxTokens ?? 2500;
+  let maxTokens = options.maxTokens ?? 1500;
   const start = Date.now();
   let lastError: Error | null = null;
+  let lastWaitMs = 500;
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(OPENROUTER_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          max_tokens: maxTokens,
-          response_format: { type: "json_object" },
-          messages: [
-            {
-              role: "system",
-              content: options.systemInstruction,
-            },
-            {
-              role: "user",
-              content: options.userContent,
-            },
-          ],
-        }),
+      const { res, raw } = await runSerializedOpenRouter(async () => {
+        const response = await fetch(OPENROUTER_URL, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model,
+            temperature: 0.2,
+            max_tokens: maxTokens,
+            response_format: { type: "json_object" },
+            messages: [
+              {
+                role: "system",
+                content: options.systemInstruction,
+              },
+              {
+                role: "user",
+                content: options.userContent,
+              },
+            ],
+          }),
+        });
+        const text = await response.text();
+        return { res: response, raw: text };
       });
-
-      const raw = await res.text();
       let data: {
         choices?: Array<{ message?: { content?: string | null } }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
@@ -98,6 +128,11 @@ export async function generateStructuredOpenRouterJson<T>(options: {
           if (Number.isFinite(affordable) && affordable >= 400) {
             maxTokens = Math.max(400, Math.floor(affordable * 0.85));
           }
+        } else if (isInFlightCreditMessage(msg) && attempt < MAX_RETRIES) {
+          maxTokens = Math.max(550, Math.floor(maxTokens * 0.65));
+          lastWaitMs = 2500 * attempt;
+        } else if (res.status === 429 && attempt < MAX_RETRIES) {
+          lastWaitMs = 2000 * attempt;
         }
         throw new Error(msg);
       }
@@ -133,7 +168,11 @@ export async function generateStructuredOpenRouterJson<T>(options: {
           ? err
           : new Error("OpenRouter request failed.");
       if (attempt < MAX_RETRIES) {
-        await sleep(500 * Math.pow(2, attempt - 1));
+        const delayMs = isInFlightCreditMessage(lastError.message)
+          ? Math.max(lastWaitMs, 2500 * attempt)
+          : Math.max(lastWaitMs, 500 * Math.pow(2, attempt - 1));
+        await sleep(delayMs);
+        lastWaitMs = 500;
       }
     } finally {
       clearTimeout(timer);

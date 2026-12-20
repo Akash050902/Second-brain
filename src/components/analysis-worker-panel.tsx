@@ -73,7 +73,7 @@ export function AnalysisWorkerPanel({
   const [organizedTotal, setOrganizedTotal] = useState<number>(organizedCount);
   const [eligibleTotal, setEligibleTotal] = useState<number>(eligibleCount);
 
-  const [concurrency, setConcurrency] = useState<number>(3);
+  const [concurrency, setConcurrency] = useState<number>(1);
   const [autoRunAfterSync, setAutoRunAfterSync] = useState<boolean>(true);
   const [busy, setBusy] = useState<
     "automate" | "sample" | "worker" | "retry" | string | null
@@ -172,7 +172,7 @@ export function AnalysisWorkerPanel({
     try {
       const finalState = await runAutomatedSyncPipeline({
         concurrency,
-        maxJobsPerBatch: 6,
+        maxJobsPerBatch: 4,
         retryFailed: Boolean(options?.retryFailed),
         shouldStop: () => stopRef.current,
         onProgress: (snap) => {
@@ -413,9 +413,10 @@ export function AnalysisWorkerPanel({
                 value={concurrency}
                 onChange={(e) => setConcurrency(Number(e.target.value))}
                 disabled={busy !== null}
+                title="1 recommended for OpenRouter to prevent concurrent in-flight credit locks"
                 className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-800"
               >
-                <option value={1}>1</option>
+                <option value={1}>1 (OpenRouter safe)</option>
                 <option value={2}>2</option>
                 <option value={3}>3</option>
               </select>
@@ -444,6 +445,19 @@ export function AnalysisWorkerPanel({
                   <Wand2 className="h-3.5 w-3.5" />
                   <span>Auto-Transcribe &amp; Categorize All</span>
                 </button>
+
+                {counts.failed > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleRunAutomatedPipeline({ retryFailed: true })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Retry Failed &amp; Automate</span>
+                  </button>
+                ) : null}
 
                 <button
                   type="button"

@@ -70,7 +70,7 @@ export class OpenRouterAnalysisProvider implements AIAnalysisProvider {
     ctx: PostAnalysisContext,
     slides: MediaAssetInput[]
   ): Promise<ProviderAnalysisResult> {
-    const sorted = [...slides].sort((a, b) => a.position - b.position);
+    const sorted = [...slides].sort((a, b) => a.position - b.position).slice(0, 8);
     const parts: Array<Record<string, unknown>> = [
       {
         type: "text",

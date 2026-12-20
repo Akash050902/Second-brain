@@ -52,8 +52,8 @@ export function ImportUploader() {
     setAutoError(null);
     try {
       const result = await runAutomatedSyncPipeline({
-        concurrency: 3,
-        maxJobsPerBatch: 6,
+        concurrency: 1,
+        maxJobsPerBatch: 4,
         shouldStop: () => stopAutoRef.current,
         onProgress: (snap) => setAutoProgress(snap),
       });

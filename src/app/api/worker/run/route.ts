@@ -30,8 +30,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let concurrency = 2;
-  let maxJobs = 20;
+  let concurrency = 1;
+  let maxJobs = 10;
   try {
     const body = (await request.json().catch(() => ({}))) as {
       concurrency?: number;

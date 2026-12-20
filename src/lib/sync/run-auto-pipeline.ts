@@ -31,8 +31,8 @@ export interface AutoPipelineOptions {
 export async function runAutomatedSyncPipeline(
   options: AutoPipelineOptions = {}
 ): Promise<AutoPipelineProgress> {
-  const concurrency = Math.min(Math.max(1, options.concurrency ?? 3), 3);
-  const maxJobs = Math.min(Math.max(1, options.maxJobsPerBatch ?? 6), 10);
+  const concurrency = Math.min(Math.max(1, options.concurrency ?? 1), 3);
+  const maxJobs = Math.min(Math.max(1, options.maxJobsPerBatch ?? 4), 10);
 
   let transcribedSucceeded = 0;
   let transcribedFailed = 0;
@@ -85,7 +85,7 @@ export async function runAutomatedSyncPipeline(
   latestCounts = startJson.counts;
 
   // Phase 1: Batch AI transcription & multimodal analysis
-  for (let round = 0; round < 60; round++) {
+  for (let round = 0; round < 250; round++) {
     if (options.shouldStop?.()) {
       return emit(
         "stopped",

@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
     }
 
     const summary = await processPendingAnalysisJobs({
-      concurrency: parsed.data.concurrency ?? 2,
+      concurrency: parsed.data.concurrency ?? 1,
       maxJobs: Math.max(retried, 1),
       postIdsFilter: parsed.data.postId ? [parsed.data.postId] : undefined,
       userId: user.id,

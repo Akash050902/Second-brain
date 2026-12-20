@@ -116,8 +116,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "step") {
-      const concurrency = parsed.data.concurrency ?? 3;
-      const maxJobs = parsed.data.maxJobs ?? 6;
+      const concurrency = parsed.data.concurrency ?? 1;
+      const maxJobs = parsed.data.maxJobs ?? 4;
       const runSummary = await processPendingAnalysisJobs({
         concurrency,
         maxJobs,
