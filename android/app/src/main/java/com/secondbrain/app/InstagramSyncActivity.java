@@ -514,10 +514,8 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "        }" +
             "      });" +
             "    };" +
-            "    // 1. Seed visible DOM anchors if on Saved tab" +
             "    collectDom();" +
             "    if (map.size > 0) window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
-            "    // 2. Fetch Saved Collections list" +
             "    window.SecondBrainBridge.onStatus('Loading collections...');" +
             "    const colListUrls = [" +
             "      origin + '/api/v1/collections/list/?collection_types=' + encodeURIComponent(JSON.stringify(['ALL_MEDIA_AUTO_COLLECTION','MEDIA','AUDIO_AUTO_COLLECTION']))," +
@@ -536,7 +534,6 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "      }" +
             "      if (idToName.size > 0 || items.length > 0) break;" +
             "    }" +
-            "    // 3. Fetch main Saved feed FIRST" +
             "    let savedFeedPages = 0;" +
             "    if (!currentCol.id) {" +
             "      let maxId = '';" +
@@ -554,7 +551,6 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "        await sleep(550);" +
             "      }" +
             "    }" +
-            "    // 4. Fetch per-collection feeds" +
             "    const colEntries = currentCol.id && currentCol.name ? [[currentCol.id, currentCol.name]] : Array.from(idToName.entries());" +
             "    for (const [cid, cname] of colEntries) {" +
             "      window.SecondBrainBridge.onStatus('Collection: ' + cname + ' (' + map.size + ')...');" +
@@ -571,7 +567,6 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "        await sleep(450);" +
             "      }" +
             "    }" +
-            "    // 5. Fallback: if API returned nothing on Saved page, scroll DOM gently" +
             "    if (onOwnSavedDom && map.size === 0) {" +
             "      for (let s = 0; s < 8; s++) {" +
             "        window.scrollBy(0, window.innerHeight * 0.9);" +
@@ -580,7 +575,6 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "      }" +
             "      window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
             "    }" +
-            "    // 6. Enrich any remaining DOM-only items missing author or caption" +
             "    const needDetail = Array.from(map.values()).filter(p => !p.author_handle || !p.caption).slice(0, 40);" +
             "    for (let i = 0; i < needDetail.length; i++) {" +
             "      const item = needDetail[i];" +
