@@ -10,16 +10,49 @@ export const CONTENT_TYPES = [
   "other",
 ] as const;
 
+function clampedRequiredText(maxLen: number) {
+  return z.preprocess(
+    (value) => (typeof value === "string" ? value.trim().slice(0, maxLen) : value),
+    z.string().min(1).max(maxLen)
+  );
+}
+
+function clampedOptionalText(maxLen: number) {
+  return z.preprocess(
+    (value) => (typeof value === "string" ? value.slice(0, maxLen) : ""),
+    z.string().max(maxLen)
+  );
+}
+
+function clampedStringArray(maxItems: number, maxItemLen: number) {
+  return z.preprocess((value) => {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set<string>();
+    const cleaned: string[] = [];
+    for (const item of value) {
+      if (typeof item !== "string") continue;
+      const normalized = item.trim().slice(0, maxItemLen);
+      if (!normalized) continue;
+      const dedupeKey = normalized.toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      cleaned.push(normalized);
+      if (cleaned.length >= maxItems) break;
+    }
+    return cleaned;
+  }, z.array(z.string().min(1).max(maxItemLen)).max(maxItems));
+}
+
 export const structuredAnalysisSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  summary: z.string().trim().min(1).max(3000),
-  full_description: z.string().trim().min(1).max(12000),
-  transcript: z.string().max(20000).default(""),
-  on_screen_text: z.string().max(15000).default(""),
-  key_points: z.array(z.string().trim().min(1).max(500)).max(20).default([]),
-  entities: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
-  topics: z.array(z.string().trim().min(1).max(100)).max(15).default([]),
-  tags: z.array(z.string().trim().min(1).max(80)).max(25).default([]),
+  title: clampedRequiredText(200),
+  summary: clampedRequiredText(3000),
+  full_description: clampedRequiredText(12000),
+  transcript: clampedOptionalText(20000),
+  on_screen_text: clampedOptionalText(15000),
+  key_points: clampedStringArray(20, 500),
+  entities: clampedStringArray(30, 200),
+  topics: clampedStringArray(15, 100),
+  tags: clampedStringArray(25, 80),
   content_type: z.enum(CONTENT_TYPES).catch("other"),
 });
 

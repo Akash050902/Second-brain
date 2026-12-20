@@ -12,11 +12,19 @@ import {
   RotateCcw,
   Link2,
   Smartphone,
+  Sparkles,
+  Square,
+  FileText,
+  ArrowRight,
 } from "lucide-react";
 import {
   launchNativeInstagramSync,
   useIsCapacitorNativeApp,
 } from "@/lib/capacitor/native-bridge";
+import {
+  runAutomatedSyncPipeline,
+  type AutoPipelineProgress,
+} from "@/lib/sync/run-auto-pipeline";
 import type { ImportSummary } from "@/lib/import/service";
 
 export function ImportUploader() {
@@ -30,6 +38,37 @@ export function ImportUploader() {
   const isNativeApp = useIsCapacitorNativeApp();
   const [nativeSyncing, setNativeSyncing] = useState(false);
   const [nativeSyncMsg, setNativeSyncMsg] = useState<string | null>(null);
+  const stopAutoRef = useRef(false);
+  const [autoRunning, setAutoRunning] = useState(false);
+  const [autoProgress, setAutoProgress] = useState<AutoPipelineProgress | null>(
+    null
+  );
+  const [autoError, setAutoError] = useState<string | null>(null);
+
+  async function triggerAutoPipeline() {
+    if (autoRunning) return;
+    stopAutoRef.current = false;
+    setAutoRunning(true);
+    setAutoError(null);
+    try {
+      const result = await runAutomatedSyncPipeline({
+        concurrency: 3,
+        maxJobsPerBatch: 6,
+        shouldStop: () => stopAutoRef.current,
+        onProgress: (snap) => setAutoProgress(snap),
+      });
+      setAutoProgress(result);
+      router.refresh();
+    } catch (err) {
+      setAutoError(
+        err instanceof Error
+          ? err.message
+          : "Automated transcription & categorization failed."
+      );
+    } finally {
+      setAutoRunning(false);
+    }
+  }
 
   // Quick Save URLs state
   const [urlsText, setUrlsText] = useState("");
@@ -92,6 +131,9 @@ export function ImportUploader() {
       }
 
       setSummary(json);
+      if (json.imported > 0) {
+        void triggerAutoPipeline();
+      }
     } catch {
       setError("Network error while uploading export file(s).");
     } finally {
@@ -135,7 +177,10 @@ export function ImportUploader() {
       setUrlResultMsg(
         `Saved ${json.ingest.inserted} new item(s), ${json.ingest.skipped_duplicates} duplicate(s) skipped, ${json.mediaStored ?? 0} thumbnail/media stored.`
       );
-      if (json.ingest.inserted > 0) setUrlsText("");
+      if (json.ingest.inserted > 0) {
+        setUrlsText("");
+        void triggerAutoPipeline();
+      }
     } catch {
       setUrlError("Network error while saving URL(s).");
     } finally {
@@ -176,10 +221,12 @@ export function ImportUploader() {
                     setNativeSyncMsg(res.message);
                   }
                   if (
-                    (res?.inserted ?? 0) > 0 ||
-                    (res?.updated_existing ?? 0) > 0
+                    !res?.cancelled &&
+                    ((res?.inserted ?? 0) > 0 ||
+                      (res?.updated_existing ?? 0) > 0)
                   ) {
                     router.refresh();
+                    void triggerAutoPipeline();
                   }
                 } catch (err) {
                   setNativeSyncMsg(
@@ -213,6 +260,67 @@ export function ImportUploader() {
           </div>
         </div>
       )}
+
+      {autoProgress || autoError ? (
+        <div
+          className={`rounded-xl border p-4 text-xs space-y-2.5 ${
+            autoError || autoProgress?.phase === "error"
+              ? "border-red-200 bg-red-50 text-red-800"
+              : autoProgress?.phase === "done"
+              ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+              : "border-indigo-200 bg-indigo-50/70 text-indigo-950"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold">
+              {autoProgress?.phase === "done" ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              ) : (
+                <Sparkles
+                  className={`h-4 w-4 ${
+                    autoRunning ? "animate-pulse text-indigo-600" : ""
+                  }`}
+                />
+              )}
+              <span>
+                {autoError ?? autoProgress?.message ?? "Automating pipeline..."}
+              </span>
+            </div>
+
+            {autoRunning ? (
+              <button
+                type="button"
+                onClick={() => {
+                  stopAutoRef.current = true;
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 cursor-pointer"
+              >
+                <Square className="h-3 w-3" />
+                <span>Stop</span>
+              </button>
+            ) : autoProgress?.phase === "done" ? (
+              <Link
+                href="/transcribed"
+                className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-zinc-800"
+              >
+                <FileText className="h-3 w-3" />
+                <span>View Transcribed Posts</span>
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            ) : null}
+          </div>
+
+          {autoProgress ? (
+            <div className="font-mono text-[11px] opacity-80">
+              {autoProgress.transcribedSucceeded} transcribed ·{" "}
+              {autoProgress.organizedCount} categorized
+              {autoProgress.categoriesCreated > 0
+                ? ` · ${autoProgress.categoriesCreated} categories created`
+                : ""}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Quick Save Links Across Platforms */}
       <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">

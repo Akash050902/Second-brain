@@ -14,6 +14,7 @@ import {
   Brain,
   MessageSquareText,
   ShieldCheck,
+  FileText,
 } from "lucide-react";
 
 const primaryNav = [
@@ -23,6 +24,12 @@ const primaryNav = [
     label: "All Saves & Categories",
     shortLabel: "Saves",
     icon: Bookmark,
+  },
+  {
+    href: "/transcribed",
+    label: "Transcribed",
+    shortLabel: "Transcripts",
+    icon: FileText,
   },
   { href: "/import", label: "Import", shortLabel: "Import", icon: Upload },
   {
@@ -226,7 +233,7 @@ export function AppShell({
             navItems.length >= 6 ? "grid-cols-6" : "grid-cols-5"
           } px-1 pt-1`}
         >
-          {navItems.map((item) => {
+          {navItems.slice(0, 6).map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href;
             return (

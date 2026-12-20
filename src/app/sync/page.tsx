@@ -4,7 +4,6 @@ import { MediaSyncControls, type MediaCounts } from "@/components/media-sync-con
 import { EmbeddingsSyncControls } from "@/components/embeddings-sync-controls";
 import {
   AnalysisWorkerPanel,
-  type AnalysisPreviewItem,
   type JobCounts,
   type RecentJobItem,
 } from "@/components/analysis-worker-panel";
@@ -195,10 +194,7 @@ async function SyncContent() {
     needsDetail: needsDetailPostsRes.count ?? 0,
   };
 
-  const analyses = (analysesRes.data ?? []).map((row) => ({
-    ...row,
-    post: Array.isArray(row.post) ? row.post[0] ?? null : row.post ?? null,
-  })) as AnalysisPreviewItem[];
+  const analyses = analysesRes.data ?? [];
 
   const totalEstimatedCostUsd = Number(
     analyses
@@ -222,7 +218,9 @@ async function SyncContent() {
         initialCounts={jobCounts}
         initialTotalEstimatedCostUsd={totalEstimatedCostUsd}
         initialJobs={(recentJobsRes.data ?? []) as RecentJobItem[]}
-        initialAnalyses={analyses}
+        initialAnalysesCount={analyses.length}
+        analyzedUnorganizedCount={pipelineCounts.analyzed}
+        organizedCount={pipelineCounts.organized}
         eligibleCount={eligibleCount}
       />
 

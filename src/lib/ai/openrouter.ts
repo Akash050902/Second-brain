@@ -20,7 +20,7 @@ function buildJsonPrompt(ctx: PostAnalysisContext, task: string): string {
     `Collection: ${ctx.savedCollection ?? "none"}`,
     `Caption:\n"""\n${ctx.caption ?? "(none)"}\n"""`,
     "",
-    "Return ONLY valid JSON with exact keys:",
+    "Return ONLY valid JSON with exact keys (keep key_points <= 12 items, entities <= 20 items, topics <= 6 items, tags <= 15 items):",
     '{"title": string, "summary": string, "full_description": string, "transcript": string, "on_screen_text": string, "key_points": string[], "entities": string[], "topics": string[], "tags": string[], "content_type": "recipe"|"tutorial"|"travel"|"opinion"|"product"|"inspiration"|"other"}',
   ].join("\n");
 }

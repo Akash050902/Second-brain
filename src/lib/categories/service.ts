@@ -7,6 +7,7 @@ import {
   type CategoryProposalOutput,
   type PostToClassify,
 } from "@/lib/ai/organize";
+import { syncEmbeddingsBatch } from "@/lib/rag/indexing";
 import {
   resolveScopedDb,
   type ScopedDbContext,
@@ -356,6 +357,7 @@ export async function classifyAnalyzedPosts(
   options?: {
     postIds?: string[];
     includeAlreadyOrganized?: boolean;
+    limit?: number;
   },
   scope?: ScopedDbContext
 ): Promise<ClassificationSummary> {
@@ -384,6 +386,8 @@ export async function classifyAnalyzedPosts(
     ? ["analyzed", "organized"]
     : ["analyzed"];
 
+  const batchLimit = Math.min(Math.max(1, options?.limit ?? 100), 100);
+
   let postsQuery = supabase
     .from("posts")
     .select(
@@ -392,7 +396,7 @@ export async function classifyAnalyzedPosts(
     .eq("user_id", userId)
     .in("status", statuses)
     .order("created_at", { ascending: true })
-    .limit(100);
+    .limit(batchLimit);
 
   if (options?.postIds && options.postIds.length > 0) {
     postsQuery = postsQuery.in("id", options.postIds);
@@ -832,4 +836,109 @@ export async function deleteAuthorRule(
   if (error) {
     throw new Error(`Failed to delete author rule: ${error.message}`);
   }
+}
+
+export interface AutoOrganizeStepResult {
+  categoriesCreated: number;
+  proposedNewHierarchy: boolean;
+  classification: ClassificationSummary | null;
+  remainingAnalyzed: number;
+  embeddingsIndexed: number;
+}
+
+/**
+ * Automatically ensures an AI-proposed category hierarchy exists (if the user
+ * has no categories yet) and classifies a bounded batch of analyzed posts into
+ * those categories without overwriting manual assignments or author rules.
+ */
+export async function autoOrganizeLibraryStep(
+  options?: { batchLimit?: number; scope?: ScopedDbContext }
+): Promise<AutoOrganizeStepResult> {
+  const scoped = await resolveScopedDb(options?.scope);
+  const { supabase, userId } = scoped;
+  const batchLimit = Math.min(Math.max(1, options?.batchLimit ?? 30), 60);
+
+  let categoriesCreated = 0;
+  let proposedNewHierarchy = false;
+
+  const { count: existingCatsCount } = await supabase
+    .from("categories")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId);
+
+  if ((existingCatsCount ?? 0) === 0) {
+    const { count: analysisCount } = await supabase
+      .from("analysis")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+
+    if ((analysisCount ?? 0) === 0) {
+      return {
+        categoriesCreated: 0,
+        proposedNewHierarchy: false,
+        classification: null,
+        remainingAnalyzed: 0,
+        embeddingsIndexed: 0,
+      };
+    }
+
+    const proposed = await proposeCategoriesFromLibrary(scoped);
+    const approved = await approveCategoryHierarchy(
+      {
+        categories: proposed.proposal.categories.map((cat) => ({
+          name: cat.name,
+          description: cat.description,
+          user_edited: false,
+          subcategories: (cat.subcategories ?? []).map((sub) => ({
+            name: sub.name,
+            description: sub.description,
+            user_edited: false,
+          })),
+        })),
+        replaceExisting: false,
+      },
+      scoped
+    );
+    categoriesCreated = approved.created;
+    proposedNewHierarchy = true;
+  }
+
+  let classification: ClassificationSummary | null = null;
+  const { count: pendingToClassifyCount } = await supabase
+    .from("posts")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("status", "analyzed");
+
+  if ((pendingToClassifyCount ?? 0) > 0) {
+    classification = await classifyAnalyzedPosts(
+      {
+        includeAlreadyOrganized: false,
+        limit: batchLimit,
+      },
+      scoped
+    );
+  }
+
+  const { count: remainingAfter } = await supabase
+    .from("posts")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("status", "analyzed");
+
+  let embeddingsIndexed = 0;
+  try {
+    const embedRes = await syncEmbeddingsBatch({ limit: 20 }, scoped);
+    embeddingsIndexed = embedRes.indexedPosts;
+  } catch {
+    // Embeddings are optional during Part 1 / when embedding key is unavailable.
+  }
+
+  return {
+    categoriesCreated,
+    proposedNewHierarchy,
+    classification,
+    remainingAnalyzed: remainingAfter ?? 0,
+    embeddingsIndexed,
+  };
 }

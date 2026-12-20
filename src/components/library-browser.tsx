@@ -1153,10 +1153,17 @@ export function LibraryBrowser({
                       <h3 className="text-sm font-semibold text-zinc-900 leading-snug line-clamp-2">
                         {titleText}
                       </h3>
-                      <div className="mt-1 text-xs text-zinc-500 truncate">
-                        {post.author_handle
-                          ? `@${post.author_handle}`
-                          : post.shortcode ?? "instagram"}
+                      <div className="mt-1 flex items-center justify-between gap-2 text-xs text-zinc-500">
+                        <span className="truncate font-medium text-zinc-700">
+                          {post.author_handle
+                            ? `@${post.author_handle}`
+                            : post.shortcode ?? "instagram"}
+                        </span>
+                        {post.saved_collection && primaryCategory ? (
+                          <span className="truncate text-[10px] text-indigo-600 shrink-0 max-w-[110px]">
+                            {post.saved_collection}
+                          </span>
+                        ) : null}
                       </div>
                       {retrievalMeta[post.id]?.snippet ? (
                         <p className="mt-2 rounded-lg bg-zinc-50 border border-zinc-100 px-2.5 py-1.5 text-[11px] text-zinc-600 line-clamp-2">
@@ -1172,6 +1179,10 @@ export function LibraryBrowser({
                             </span>
                           ) : null}
                           {retrievalMeta[post.id]!.snippet}
+                        </p>
+                      ) : post.caption?.trim() || post.analysis?.summary?.trim() ? (
+                        <p className="mt-1.5 text-[11px] text-zinc-600 leading-relaxed line-clamp-2">
+                          {post.caption?.trim() || post.analysis?.summary?.trim()}
                         </p>
                       ) : null}
                     </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -7,15 +8,23 @@ import {
   Play,
   RotateCcw,
   AlertCircle,
-  ExternalLink,
   DollarSign,
   Square,
   Smartphone,
+  Wand2,
+  FileText,
+  FolderKanban,
+  ArrowRight,
+  CheckCircle2,
 } from "lucide-react";
 import {
   launchNativeInstagramSync,
   useIsCapacitorNativeApp,
 } from "@/lib/capacitor/native-bridge";
+import {
+  runAutomatedSyncPipeline,
+  type AutoPipelineProgress,
+} from "@/lib/sync/run-auto-pipeline";
 import type { WorkerRunSummary } from "@/lib/jobs/analysis-worker";
 
 export interface JobCounts {
@@ -35,40 +44,21 @@ export interface RecentJobItem {
   created_at: string;
 }
 
-export interface AnalysisPreviewItem {
-  id: string;
-  post_id: string;
-  title: string | null;
-  summary: string | null;
-  content_type: string | null;
-  model_used: string | null;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  processing_cost: number | null;
-  processing_duration_ms: number | null;
-  transcript: string | null;
-  on_screen_text: string | null;
-  key_points: string[];
-  tags: string[];
-  post: {
-    shortcode: string | null;
-    url: string;
-    post_type: string | null;
-    author_handle: string | null;
-  } | null;
-}
-
 export function AnalysisWorkerPanel({
   initialCounts,
   initialTotalEstimatedCostUsd,
   initialJobs,
-  initialAnalyses,
+  initialAnalysesCount,
+  analyzedUnorganizedCount,
+  organizedCount,
   eligibleCount,
 }: {
   initialCounts: JobCounts;
   initialTotalEstimatedCostUsd: number;
   initialJobs: RecentJobItem[];
-  initialAnalyses: AnalysisPreviewItem[];
+  initialAnalysesCount: number;
+  analyzedUnorganizedCount: number;
+  organizedCount: number;
   eligibleCount: number;
 }) {
   const router = useRouter();
@@ -76,10 +66,22 @@ export function AnalysisWorkerPanel({
   const [counts, setCounts] = useState<JobCounts>(initialCounts);
   const [totalCost, setTotalCost] = useState<number>(initialTotalEstimatedCostUsd);
   const [jobs, setJobs] = useState<RecentJobItem[]>(initialJobs);
-  const [analyses, setAnalyses] = useState<AnalysisPreviewItem[]>(initialAnalyses);
-  const [concurrency, setConcurrency] = useState<number>(2);
-  const [busy, setBusy] = useState<"sample" | "worker" | "retry" | string | null>(null);
+  const [analysesCount, setAnalysesCount] = useState<number>(initialAnalysesCount);
+  const [unorganizedCount, setUnorganizedCount] = useState<number>(
+    analyzedUnorganizedCount
+  );
+  const [organizedTotal, setOrganizedTotal] = useState<number>(organizedCount);
+  const [eligibleTotal, setEligibleTotal] = useState<number>(eligibleCount);
+
+  const [concurrency, setConcurrency] = useState<number>(3);
+  const [autoRunAfterSync, setAutoRunAfterSync] = useState<boolean>(true);
+  const [busy, setBusy] = useState<
+    "automate" | "sample" | "worker" | "retry" | string | null
+  >(null);
   const [progressNote, setProgressNote] = useState<string | null>(null);
+  const [autoProgress, setAutoProgress] = useState<AutoPipelineProgress | null>(
+    null
+  );
   const [nativeSyncMsg, setNativeSyncMsg] = useState<string | null>(null);
   const [nativeSyncing, setNativeSyncing] = useState(false);
   const [lastRun, setLastRun] = useState<WorkerRunSummary | null>(null);
@@ -93,12 +95,12 @@ export function AnalysisWorkerPanel({
         counts: JobCounts;
         totalEstimatedCostUsd: number;
         jobs: RecentJobItem[];
-        analyses: AnalysisPreviewItem[];
+        analyses: Array<{ id: string }>;
       };
       setCounts(json.counts);
       setTotalCost(json.totalEstimatedCostUsd);
       setJobs(json.jobs);
-      setAnalyses(json.analyses);
+      setAnalysesCount(json.analyses.length);
       return json.counts;
     }
     return null;
@@ -159,6 +161,48 @@ export function AnalysisWorkerPanel({
     }
 
     router.refresh();
+  }
+
+  async function handleRunAutomatedPipeline(options?: { retryFailed?: boolean }) {
+    stopRef.current = false;
+    setBusy("automate");
+    setError(null);
+    setProgressNote(null);
+
+    try {
+      const finalState = await runAutomatedSyncPipeline({
+        concurrency,
+        maxJobsPerBatch: 6,
+        retryFailed: Boolean(options?.retryFailed),
+        shouldStop: () => stopRef.current,
+        onProgress: (snap) => {
+          setAutoProgress(snap);
+          if (snap.counts) {
+            setEligibleTotal(snap.counts.eligiblePosts);
+            setUnorganizedCount(snap.counts.analyzedPosts);
+            setOrganizedTotal(snap.counts.organizedPosts);
+            setCounts((prev) => ({
+              ...prev,
+              pending: snap.counts!.pendingJobs,
+              running: snap.counts!.runningJobs,
+              failed: snap.counts!.failedPosts,
+            }));
+          }
+        },
+      });
+      setAutoProgress(finalState);
+      await refreshJobsState();
+      router.refresh();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Automated pipeline failed.";
+      setError(msg);
+      setAutoProgress((prev) =>
+        prev ? { ...prev, phase: "error", message: msg } : null
+      );
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function handleRunSample20() {
@@ -240,11 +284,13 @@ export function AnalysisWorkerPanel({
   }
 
   const failedJobs = jobs.filter((j) => j.status === "failed");
+  const totalNeedsPipeline =
+    eligibleTotal + counts.pending + unorganizedCount;
 
   return (
     <div className="space-y-6">
       {isNativeApp ? (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 sm:p-5 space-y-2.5">
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white shrink-0">
@@ -255,16 +301,17 @@ export function AnalysisWorkerPanel({
                   Mobile In-App Instagram Sync
                 </h2>
                 <p className="text-xs text-zinc-600">
-                  Open Instagram inside the native WebView to capture your Saved
-                  posts directly.
+                  Sync your Instagram Saved posts in-app — captions, authors,
+                  AI transcripts, and categories are generated automatically.
                 </p>
               </div>
             </div>
             <button
               type="button"
-              disabled={nativeSyncing}
+              disabled={nativeSyncing || busy !== null}
               onClick={async () => {
                 setNativeSyncing(true);
+                setError(null);
                 setNativeSyncMsg("Opening Instagram WebView...");
                 try {
                   const res = await launchNativeInstagramSync({
@@ -272,10 +319,22 @@ export function AnalysisWorkerPanel({
                   });
                   if (res?.message) {
                     setNativeSyncMsg(res.message);
-                    setProgressNote(res.message);
                   }
                   await refreshJobsState();
                   router.refresh();
+
+                  if (
+                    autoRunAfterSync &&
+                    !res?.cancelled &&
+                    ((res?.inserted ?? 0) > 0 ||
+                      (res?.updated_existing ?? 0) > 0 ||
+                      eligibleTotal > 0 ||
+                      unorganizedCount > 0)
+                  ) {
+                    setNativeSyncing(false);
+                    await handleRunAutomatedPipeline();
+                    return;
+                  }
                 } catch (err) {
                   const msg =
                     err instanceof Error ? err.message : "Mobile sync failed.";
@@ -290,6 +349,20 @@ export function AnalysisWorkerPanel({
               {nativeSyncing ? "Syncing..." : "Sync Instagram Saves"}
             </button>
           </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-indigo-950 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoRunAfterSync}
+              onChange={(e) => setAutoRunAfterSync(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-indigo-300 text-zinc-900"
+            />
+            <span>
+              Automatically transcribe &amp; AI-categorize posts immediately after
+              sync
+            </span>
+          </label>
+
           {nativeSyncMsg ? (
             <p className="text-xs font-medium text-indigo-900">
               {nativeSyncMsg}
@@ -305,24 +378,28 @@ export function AnalysisWorkerPanel({
             </span>{" "}
             Available inside the compiled Capacitor Android APK (this session is
             running in browser / PWA mode without the native Capacitor bridge).
+            You can still run full AI automation below.
           </div>
         </div>
       )}
 
-      <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
+      {/* Automated End-to-End Pipeline Status & Controls */}
+      <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-zinc-100">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white shrink-0">
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
               <h2 className="text-sm font-semibold text-zinc-900">
-                Multimodal Analysis Worker (Gemini)
+                Automated AI Transcription &amp; Categorization
               </h2>
               <p className="text-xs text-zinc-500">
-                Cost-ordered processing: caption-only → image/carousel → reel video.{" "}
+                Automatically transcribes reels/images/captions and organizes posts
+                into AI categories.{" "}
                 <span className="font-medium text-zinc-700">
-                  {eligibleCount} unanalyzed eligible post(s)
+                  {eligibleTotal} awaiting analysis · {unorganizedCount} awaiting
+                  category assignment
                 </span>
                 .
               </p>
@@ -354,17 +431,28 @@ export function AnalysisWorkerPanel({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-700 cursor-pointer"
               >
                 <Square className="h-3.5 w-3.5" />
-                <span>Stop</span>
+                <span>Stop Automation</span>
               </button>
             ) : (
               <>
                 <button
                   type="button"
+                  onClick={() => handleRunAutomatedPipeline({ retryFailed: false })}
+                  disabled={totalNeedsPipeline === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                  <span>Auto-Transcribe &amp; Categorize All</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleRunSample20}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                  disabled={eligibleTotal === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  <span>Run on First 20 Posts</span>
+                  <span>Run First 20</span>
                 </button>
 
                 <button
@@ -373,7 +461,7 @@ export function AnalysisWorkerPanel({
                   disabled={counts.pending === 0 && counts.running === 0}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer disabled:opacity-50"
                 >
-                  <span>Process Pending Queue</span>
+                  <span>Process Pending</span>
                 </button>
 
                 <button
@@ -390,7 +478,7 @@ export function AnalysisWorkerPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-4">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2.5">
             <div className="text-[11px] text-zinc-500">Pending Jobs</div>
             <div className="text-lg font-semibold text-zinc-900 font-mono">
@@ -426,14 +514,61 @@ export function AnalysisWorkerPanel({
           </div>
         </div>
 
+        {autoProgress ? (
+          <div
+            className={`rounded-xl border px-4 py-3 text-xs space-y-2 ${
+              autoProgress.phase === "done"
+                ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                : autoProgress.phase === "error"
+                ? "border-red-200 bg-red-50 text-red-800"
+                : "border-indigo-200 bg-indigo-50/70 text-indigo-950"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold">
+                {autoProgress.phase === "done" ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                ) : (
+                  <Sparkles className="h-4 w-4 text-indigo-600 animate-pulse" />
+                )}
+                <span>{autoProgress.message}</span>
+              </div>
+              <span className="font-mono text-[11px] opacity-80">
+                {autoProgress.transcribedSucceeded} transcribed ·{" "}
+                {autoProgress.organizedCount} categorized · est. $
+                {autoProgress.estimatedCostUsd.toFixed(5)}
+              </span>
+            </div>
+            {autoProgress.phase === "done" ? (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Link
+                  href="/transcribed"
+                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-zinc-800"
+                >
+                  <FileText className="h-3 w-3" />
+                  <span>View Transcribed Posts</span>
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+                <Link
+                  href="/library"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[11px] font-medium text-zinc-800 hover:bg-zinc-50"
+                >
+                  <FolderKanban className="h-3 w-3" />
+                  <span>Browse Organized Categories</span>
+                </Link>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         {progressNote ? (
-          <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900">
+          <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900">
             {progressNote}
           </div>
         ) : null}
 
         {lastRun ? (
-          <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
             <div className="font-semibold">
               Run Progress: {lastRun.succeeded} succeeded · {lastRun.failed} failed
               (out of {lastRun.processed} processed)
@@ -448,7 +583,7 @@ export function AnalysisWorkerPanel({
         ) : null}
 
         {error ? (
-          <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
@@ -492,108 +627,41 @@ export function AnalysisWorkerPanel({
         </div>
       ) : null}
 
-      <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden">
-        <div className="px-5 py-4 border-b border-zinc-100">
-          <h3 className="text-sm font-semibold text-zinc-900">
-            Analyzed Output Quality Inspector ({analyses.length})
-          </h3>
-          <p className="text-xs text-zinc-500">
-            Inspect extracted titles, summaries, transcripts, OCR text, tags, and
-            estimated per-post costs.
-          </p>
+      {/* Separate Transcribed Posts Layout Callout */}
+      <div className="rounded-xl border border-zinc-200 bg-white p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700 shrink-0">
+            <FileText className="h-4 w-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-900">
+              Transcribed &amp; Organized Posts Reader
+            </h3>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              {analysesCount > 0 || organizedTotal > 0
+                ? `${Math.max(analysesCount, organizedTotal)} transcribed/analyzed post(s) ready in the dedicated split-pane reader (showing AI transcripts, captions, @authors, and categories).`
+                : "Once posts finish transcribing, inspect transcripts, captions, authors, and categories in the dedicated reader layout."}
+            </p>
+          </div>
         </div>
 
-        {analyses.length === 0 ? (
-          <p className="px-5 py-8 text-xs text-zinc-500 text-center">
-            No posts analyzed yet. Click &ldquo;Run on First 20 Posts&rdquo; above
-            to inspect Gemini outputs.
-          </p>
-        ) : (
-          <div className="divide-y divide-zinc-100">
-            {analyses.map((item) => (
-              <div key={item.id} className="p-5 space-y-2 text-xs">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-zinc-900">
-                        {item.title ?? "Untitled"}
-                      </span>
-                      {item.content_type ? (
-                        <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
-                          {item.content_type}
-                        </span>
-                      ) : null}
-                      {item.post?.post_type ? (
-                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700">
-                          {item.post.post_type}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
-                      {item.post?.shortcode ?? item.post_id}
-                      {item.post?.author_handle
-                        ? ` · @${item.post.author_handle}`
-                        : ""}
-                      {item.model_used ? ` · ${item.model_used}` : ""}
-                      {item.processing_cost != null
-                        ? ` · est. $${Number(item.processing_cost).toFixed(6)}`
-                        : ""}
-                      {item.processing_duration_ms != null
-                        ? ` · ${(item.processing_duration_ms / 1000).toFixed(1)}s`
-                        : ""}
-                    </div>
-                  </div>
-                  {item.post?.url ? (
-                    <a
-                      href={item.post.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-zinc-600 hover:text-zinc-900"
-                    >
-                      <span>Original</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  ) : null}
-                </div>
-
-                {item.summary ? (
-                  <p className="text-zinc-700 leading-relaxed">{item.summary}</p>
-                ) : null}
-
-                {item.transcript ? (
-                  <div className="rounded-lg bg-zinc-50 border border-zinc-100 p-2.5">
-                    <span className="font-semibold text-zinc-700">
-                      Transcript:{" "}
-                    </span>
-                    <span className="text-zinc-600">{item.transcript}</span>
-                  </div>
-                ) : null}
-
-                {item.on_screen_text ? (
-                  <div className="rounded-lg bg-zinc-50 border border-zinc-100 p-2.5">
-                    <span className="font-semibold text-zinc-700">
-                      On-screen text:{" "}
-                    </span>
-                    <span className="text-zinc-600">{item.on_screen_text}</span>
-                  </div>
-                ) : null}
-
-                {Array.isArray(item.tags) && item.tags.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {item.tags.slice(0, 10).map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10px] text-zinc-600"
-                      >
-                        #{tag}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/transcribed"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>Open Transcribed View</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+          <Link
+            href="/library"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+          >
+            <FolderKanban className="h-3.5 w-3.5" />
+            <span>All Saves &amp; Categories</span>
+          </Link>
+        </div>
       </div>
     </div>
   );

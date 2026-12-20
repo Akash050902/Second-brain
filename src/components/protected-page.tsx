@@ -7,10 +7,12 @@ import { AppShell } from "@/components/app-shell";
 async function ProtectedGate({
   title,
   subtitle,
+  fullWidth,
   children,
 }: {
   title: string;
   subtitle?: string;
+  fullWidth?: boolean;
   children: React.ReactNode;
 }) {
   const user = await getAuthenticatedUser();
@@ -22,6 +24,7 @@ async function ProtectedGate({
     <AppShell
       title={title}
       subtitle={subtitle}
+      fullWidth={fullWidth}
       userEmail={getUserDisplayName(user)}
       isAdmin={isAdminUser(user)}
     >
@@ -33,10 +36,12 @@ async function ProtectedGate({
 export function ProtectedPage({
   title,
   subtitle,
+  fullWidth,
   children,
 }: {
   title: string;
   subtitle?: string;
+  fullWidth?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -47,7 +52,7 @@ export function ProtectedPage({
         </div>
       }
     >
-      <ProtectedGate title={title} subtitle={subtitle}>
+      <ProtectedGate title={title} subtitle={subtitle} fullWidth={fullWidth}>
         {children}
       </ProtectedGate>
     </Suspense>

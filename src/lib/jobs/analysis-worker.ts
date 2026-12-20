@@ -566,6 +566,55 @@ export async function enqueueSamplePosts(
   return { selected: selectedIds.length, enqueued, postIds: selectedIds };
 }
 
+export async function enqueueAllEligiblePosts(options?: {
+  retryFailed?: boolean;
+  limit?: number;
+  scope?: ScopedDbContext;
+}): Promise<{ eligibleCount: number; enqueued: number; retried: number }> {
+  const scoped = await resolveScopedDb(options?.scope);
+  const { supabase, userId } = scoped;
+  await recoverStaleRunningJobs(2, scoped);
+
+  let retried = 0;
+  if (options?.retryFailed) {
+    const retryRes = await retryFailedAnalysisJobs(undefined, scoped);
+    retried = retryRes.retried;
+  }
+
+  const safeLimit = Math.min(Math.max(1, options?.limit ?? 300), 500);
+  const statuses = options?.retryFailed
+    ? ["downloaded", "captured", "needs_detail", "failed"]
+    : ["downloaded", "captured", "needs_detail"];
+
+  const { data: candidates, error } = await supabase
+    .from("posts")
+    .select("id, status, created_at")
+    .eq("user_id", userId)
+    .in("status", statuses)
+    .order("created_at", { ascending: true })
+    .limit(safeLimit);
+
+  if (error) {
+    throw new Error(`Failed to load eligible posts: ${error.message}`);
+  }
+
+  const candidateIds = (candidates ?? []).map((p) => p.id as string);
+  if (candidateIds.length === 0) {
+    return { eligibleCount: 0, enqueued: 0, retried };
+  }
+
+  const { enqueued } = await enqueueAnalysisJobs(candidateIds, {
+    force: Boolean(options?.retryFailed),
+    scope: scoped,
+  });
+
+  return {
+    eligibleCount: candidateIds.length,
+    enqueued,
+    retried,
+  };
+}
+
 export async function retryFailedAnalysisJobs(
   postId?: string,
   scope?: ScopedDbContext
