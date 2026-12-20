@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -31,14 +32,14 @@ public class InstagramSyncActivity extends AppCompatActivity {
 
     public static final String EXTRA_POSTS_JSON = "extra_posts_json";
     public static final String EXTRA_POSTS_FILE = "extra_posts_file";
-    private static final String INSTAGRAM_SAVED_URL =
-        "https://www.instagram.com/accounts/login/?next=%2Fsaved%2Fall-posts%2F";
+    private static final String INSTAGRAM_ENTRY_URL = "https://www.instagram.com/";
 
     private WebView webView;
     private TextView statusText;
     private Button doneButton;
     private volatile String latestPostsJson = "[]";
     private volatile int capturedCount = 0;
+    private volatile boolean redirectedToOwnSaved = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -72,7 +73,7 @@ public class InstagramSyncActivity extends AppCompatActivity {
         });
 
         statusText = new TextView(this);
-        statusText.setText("Log in, open Saved, then tap Sync");
+        statusText.setText("Log in to Instagram, then tap Sync");
         statusText.setTextColor(Color.WHITE);
         statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         statusText.setPadding(dp(8), 0, dp(8), 0);
@@ -131,8 +132,14 @@ public class InstagramSyncActivity extends AppCompatActivity {
                 String scheme = request.getUrl() != null ? request.getUrl().getScheme() : null;
                 return !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                maybeNavigateToOwnSavedTab(view, url);
+            }
         });
-        webView.loadUrl(INSTAGRAM_SAVED_URL);
+        webView.loadUrl(INSTAGRAM_ENTRY_URL);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -149,6 +156,88 @@ public class InstagramSyncActivity extends AppCompatActivity {
         root.addView(toolbar);
         root.addView(webView);
         setContentView(root);
+    }
+
+    private void maybeNavigateToOwnSavedTab(WebView view, String url) {
+        if (redirectedToOwnSaved || view == null || url == null) {
+            return;
+        }
+        Uri uri;
+        try {
+            uri = Uri.parse(url);
+        } catch (Exception ex) {
+            return;
+        }
+        String host = uri.getHost();
+        String path = uri.getPath();
+        if (host == null || !host.contains("instagram.com")) {
+            return;
+        }
+        if (
+            path != null &&
+            (path.startsWith("/accounts/login") ||
+                path.startsWith("/accounts/onetap") ||
+                path.startsWith("/challenge") ||
+                path.startsWith("/two_factor") ||
+                path.startsWith("/consent"))
+        ) {
+            return;
+        }
+        // Already on /<username>/saved/... (and NOT on the @saved profile route /saved/...)
+        if (path != null && path.matches("^/[^/]+/saved(/.*)?$") && !path.startsWith("/saved")) {
+            redirectedToOwnSaved = true;
+            return;
+        }
+
+        String cookies = CookieManager.getInstance().getCookie("https://www.instagram.com");
+        if (cookies == null || !cookies.contains("ds_user_id=")) {
+            return;
+        }
+
+        String js =
+            "(async function() {" +
+            "  try {" +
+            "    if (window.__sbSavedNavStarted) return;" +
+            "    window.__sbSavedNavStarted = true;" +
+            "    const headers = { 'x-ig-app-id': '936619743392459', 'x-requested-with': 'XMLHttpRequest' };" +
+            "    const cm = document.cookie.match(/(?:^|;\\s*)csrftoken=([^;]+)/);" +
+            "    if (cm && cm[1]) headers['x-csrftoken'] = decodeURIComponent(cm[1]);" +
+            "    let username = null;" +
+            "    const uidMatch = document.cookie.match(/(?:^|;\\s*)ds_user_id=([^;]+)/);" +
+            "    const uid = uidMatch && uidMatch[1] ? decodeURIComponent(uidMatch[1]) : null;" +
+            "    if (uid) {" +
+            "      try {" +
+            "        const r = await fetch('https://www.instagram.com/api/v1/users/' + encodeURIComponent(uid) + '/info/', { credentials: 'include', headers });" +
+            "        if (r.ok) { const j = await r.json(); username = j && j.user && j.user.username ? String(j.user.username) : null; }" +
+            "      } catch (_) {}" +
+            "    }" +
+            "    if (!username) {" +
+            "      try {" +
+            "        const r = await fetch('https://www.instagram.com/api/v1/accounts/current_user/?edit=true', { credentials: 'include', headers });" +
+            "        if (r.ok) { const j = await r.json(); username = (j && j.form_data && j.form_data.username) || (j && j.user && j.user.username) || null; }" +
+            "      } catch (_) {}" +
+            "    }" +
+            "    if (!username) {" +
+            "      const reserved = new Set(['explore','reels','direct','saved','accounts','stories','p','reel','tv','create','notifications']);" +
+            "      const links = Array.from(document.querySelectorAll('a[href^=\"/\"]'));" +
+            "      for (const a of links) {" +
+            "        const img = a.querySelector('img[alt*=\"profile picture\"]');" +
+            "        const href = a.getAttribute('href') || '';" +
+            "        const m = href.match(/^\\/([A-Za-z0-9._]+)\\/?$/);" +
+            "        if (img && m && m[1] && !reserved.has(m[1].toLowerCase())) { username = m[1]; break; }" +
+            "      }" +
+            "    }" +
+            "    if (username && username.toLowerCase() !== 'saved') {" +
+            "      window.SecondBrainBridge.onOwnSavedResolved(username);" +
+            "      window.location.replace('https://www.instagram.com/' + encodeURIComponent(username) + '/saved/all-posts/');" +
+            "    } else {" +
+            "      window.__sbSavedNavStarted = false;" +
+            "    }" +
+            "  } catch (_) {" +
+            "    window.__sbSavedNavStarted = false;" +
+            "  }" +
+            "})();";
+        view.evaluateJavascript(js, null);
     }
 
     private int dp(int value) {
@@ -190,7 +279,7 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "      try {" +
             "        const parts = location.pathname.split('/').filter(Boolean);" +
             "        const idx = parts.indexOf('saved');" +
-            "        if (idx === -1) return { slug: null, id: null, name: null };" +
+            "        if (idx <= 0) return { slug: null, id: null, name: null };" +
             "        const slug = parts[idx + 1] || null;" +
             "        const cid = parts[idx + 2] || null;" +
             "        if (!slug || slug === 'all-posts' || slug === 'audio') return { slug: null, id: null, name: null };" +
@@ -278,25 +367,28 @@ public class InstagramSyncActivity extends AppCompatActivity {
             "        status: 'captured'" +
             "      });" +
             "    };" +
-            "    // 1. Collect DOM posts currently visible as seed" +
-            "    document.querySelectorAll('a[href*=\"/p/\"], a[href*=\"/reel/\"]').forEach(a => {" +
-            "      const m = a.getAttribute('href')?.match(/\\/(p|reel)\\/([A-Za-z0-9_-]+)/);" +
-            "      if (!m) return;" +
-            "      const sc = m[2];" +
-            "      const img = a.querySelector('img');" +
-            "      if (!map.has(sc)) {" +
-            "        map.set(sc, {" +
-            "          shortcode: sc," +
-            "          source_platform: 'instagram'," +
-            "          url: 'https://www.instagram.com/' + m[1] + '/' + sc + '/'," +
-            "          post_type: m[1] === 'reel' ? 'reel' : 'image'," +
-            "          saved_collection: currentCol.name || null," +
-            "          thumbnail_url: safeHttp(img && (img.currentSrc || img.src))," +
-            "          status: 'captured'" +
-            "        });" +
-            "      }" +
-            "    });" +
-            "    window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
+            "    // 1. Only scrape DOM anchors when already viewing /<username>/saved/..." +
+            "    const onOwnSavedDom = /^\\/[^\\/]+\\/saved(\\/|$)/i.test(location.pathname) && !/^\\/saved(\\/|$)/i.test(location.pathname);" +
+            "    if (onOwnSavedDom) {" +
+            "      document.querySelectorAll('a[href*=\"/p/\"], a[href*=\"/reel/\"]').forEach(a => {" +
+            "        const m = a.getAttribute('href')?.match(/\\/(p|reel)\\/([A-Za-z0-9_-]+)/);" +
+            "        if (!m) return;" +
+            "        const sc = m[2];" +
+            "        const img = a.querySelector('img');" +
+            "        if (!map.has(sc)) {" +
+            "          map.set(sc, {" +
+            "            shortcode: sc," +
+            "            source_platform: 'instagram'," +
+            "            url: 'https://www.instagram.com/' + m[1] + '/' + sc + '/'," +
+            "            post_type: m[1] === 'reel' ? 'reel' : 'image'," +
+            "            saved_collection: currentCol.name || null," +
+            "            thumbnail_url: safeHttp(img && (img.currentSrc || img.src))," +
+            "            status: 'captured'" +
+            "          });" +
+            "        }" +
+            "      });" +
+            "      window.SecondBrainBridge.onPostsUpdated(JSON.stringify(Array.from(map.values())), map.size);" +
+            "    }" +
             "    // 2. Fetch Saved Collections list" +
             "    window.SecondBrainBridge.onStatus('Fetching collections list...');" +
             "    const colListUrls = [" +
@@ -395,6 +487,12 @@ public class InstagramSyncActivity extends AppCompatActivity {
     }
 
     private class Bridge {
+        @JavascriptInterface
+        public void onOwnSavedResolved(String username) {
+            redirectedToOwnSaved = true;
+            runOnUiThread(() -> statusText.setText("Opening @" + username + " Saved tab..."));
+        }
+
         @JavascriptInterface
         public void onPostsUpdated(String json, int count) {
             latestPostsJson = json != null ? json : "[]";
