@@ -174,6 +174,14 @@ export async function launchNativeInstagramSync(options?: {
 
   const posts = Array.isArray(nativeRes.posts) ? nativeRes.posts : [];
   if (posts.length === 0) {
+    if (nativeRes.message) {
+      fetch("/api/ingest/mobile-sync", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ diagOnly: true, message: nativeRes.message }),
+      }).catch(() => {});
+    }
     return nativeRes;
   }
 

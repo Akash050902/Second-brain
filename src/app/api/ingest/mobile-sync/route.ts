@@ -14,9 +14,30 @@ export async function POST(request: NextRequest) {
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { posts?: unknown[] }
+    | { posts?: unknown[]; diagOnly?: boolean; message?: string }
     | Record<string, unknown>
     | null;
+
+  if (body && (body as { diagOnly?: boolean }).diagOnly === true) {
+    const msg =
+      typeof (body as { message?: unknown }).message === "string"
+        ? (body as { message: string }).message.slice(0, 500)
+        : "Empty mobile sync diagnostics";
+    console.warn(`[mobile-sync-diag] user=${user.id} ${msg}`);
+    try {
+      const supabase = await createSupabaseServerClient();
+      await supabase.from("sync_logs").insert({
+        user_id: user.id,
+        source: "extension",
+        event_type: "mobile_diag",
+        message: msg,
+        details: { diagOnly: true },
+      });
+    } catch {
+      // non-fatal
+    }
+    return NextResponse.json({ ok: true, logged: true });
+  }
 
   const rawItems =
     body && Array.isArray((body as { posts?: unknown[] }).posts)

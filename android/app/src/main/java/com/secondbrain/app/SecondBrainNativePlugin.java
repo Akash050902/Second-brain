@@ -38,11 +38,19 @@ public class SecondBrainNativePlugin extends Plugin {
         }
 
         if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            String diag = result.getData() != null
+                ? result.getData().getStringExtra(InstagramSyncActivity.EXTRA_DIAG_MESSAGE)
+                : null;
             JSObject cancelled = new JSObject();
             cancelled.put("cancelled", true);
             cancelled.put("discovered", 0);
             cancelled.put("posts", new JSArray());
-            cancelled.put("message", "Instagram sync cancelled.");
+            cancelled.put(
+                "message",
+                diag != null && !diag.isEmpty()
+                    ? "Instagram sync cancelled (" + diag + ")."
+                    : "Instagram sync cancelled."
+            );
             call.resolve(cancelled);
             return;
         }
