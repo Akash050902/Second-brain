@@ -773,7 +773,9 @@ function extractProfileUsernameFromHref(href: string): string | null {
 
 export function findProfileUsernameOnDom(): string | null {
   const navLinks = Array.from(
-    document.querySelectorAll<HTMLAnchorElement>('nav a[href^="/"], a[href^="/"]')
+    document.querySelectorAll<HTMLAnchorElement>(
+      'nav a[href^="/"], [role="navigation"] a[href^="/"], a[href^="/"]'
+    )
   );
 
   for (const a of navLinks) {
@@ -781,12 +783,16 @@ export function findProfileUsernameOnDom(): string | null {
     const username = extractProfileUsernameFromHref(href);
     if (!username) continue;
 
+    const inNav = Boolean(a.closest('nav, [role="navigation"]'));
     const text = (a.textContent || "").trim().toLowerCase();
     const aria = (a.getAttribute("aria-label") || "").trim().toLowerCase();
-    const hasProfileImg = Boolean(a.querySelector('img[alt*="profile" i]'));
+    const hasProfileImg = Boolean(
+      a.querySelector('img[alt*="profile" i], img[draggable="false"]')
+    );
     const hasProfileLabel = Boolean(a.querySelector('[aria-label*="profile" i]'));
 
     if (
+      inNav ||
       text === "profile" ||
       aria === "profile" ||
       hasProfileImg ||

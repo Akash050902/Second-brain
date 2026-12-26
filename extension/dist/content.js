@@ -523,17 +523,22 @@
   }
   function findProfileUsernameOnDom() {
     const navLinks = Array.from(
-      document.querySelectorAll('nav a[href^="/"], a[href^="/"]')
+      document.querySelectorAll(
+        'nav a[href^="/"], [role="navigation"] a[href^="/"], a[href^="/"]'
+      )
     );
     for (const a of navLinks) {
       const href = a.getAttribute("href") || "";
       const username = extractProfileUsernameFromHref(href);
       if (!username) continue;
+      const inNav = Boolean(a.closest('nav, [role="navigation"]'));
       const text = (a.textContent || "").trim().toLowerCase();
       const aria = (a.getAttribute("aria-label") || "").trim().toLowerCase();
-      const hasProfileImg = Boolean(a.querySelector('img[alt*="profile" i]'));
+      const hasProfileImg = Boolean(
+        a.querySelector('img[alt*="profile" i], img[draggable="false"]')
+      );
       const hasProfileLabel = Boolean(a.querySelector('[aria-label*="profile" i]'));
-      if (text === "profile" || aria === "profile" || hasProfileImg || hasProfileLabel) {
+      if (inNav || text === "profile" || aria === "profile" || hasProfileImg || hasProfileLabel) {
         return username;
       }
     }

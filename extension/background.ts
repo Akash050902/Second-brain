@@ -70,9 +70,30 @@ const DEFAULT_STATE: SyncProgressState = {
 
 let stopRequested = false;
 let syncLoopActive = false;
+let navigationActive = false;
+const sleepWaiters = new Set<() => void>();
+
+function wakeAllSleepWaiters(): void {
+  for (const wake of sleepWaiters) {
+    wake();
+  }
+  sleepWaiters.clear();
+}
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  if (stopRequested) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sleepWaiters.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    sleepWaiters.add(finish);
+  });
 }
 
 function jitteredDelay(base = BASE_SCROLL_DELAY_MS): number {
@@ -690,7 +711,7 @@ async function runPass1Sync(): Promise<void> {
       }
 
       if (step.context.isBlockedOrRateLimited || !step.context.isLoggedIn) {
-        if (pendingBuffer.length > 0) {
+        if (pendingBuffer.length > 0 && !stopRequested) {
           const flushRes = await sendBatchToIngest(config, pendingBuffer);
           await setSyncState((prev) => ({
             ...prev,
@@ -808,7 +829,7 @@ async function runPass1Sync(): Promise<void> {
       await sleep(jitteredDelay());
     }
 
-    if (pendingBuffer.length > 0) {
+    if (pendingBuffer.length > 0 && !stopRequested) {
       const batch = pendingBuffer;
       pendingBuffer = [];
       const res = await sendBatchToIngest(config, batch);
@@ -1220,8 +1241,9 @@ async function saveCurrentActiveTabPost(collectionOverride?: string): Promise<{
 
 async function waitForTabComplete(
   tabId: number,
-  timeoutMs = 20000
+  timeoutMs = 15000
 ): Promise<void> {
+  if (stopRequested) return;
   const existing = await chrome.tabs.get(tabId).catch(() => null);
   if (existing?.status === "complete") return;
 
@@ -1232,6 +1254,7 @@ async function waitForTabComplete(
       settled = true;
       chrome.tabs.onUpdated.removeListener(onUpdated);
       clearTimeout(timer);
+      sleepWaiters.delete(finish);
       resolve();
     };
     const onUpdated = (
@@ -1243,6 +1266,7 @@ async function waitForTabComplete(
       }
     };
     const timer = setTimeout(finish, timeoutMs);
+    sleepWaiters.add(finish);
     chrome.tabs.onUpdated.addListener(onUpdated);
   });
 }
@@ -1281,13 +1305,14 @@ async function navigateTabToMySaved(): Promise<{
   await sleep(1000);
 
   let savedUrl: string | null = null;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (stopRequested) return { tabId: tab.id, resolved: false };
     savedUrl = await resolveSavedUrlOnTab(tab.id);
     if (savedUrl) break;
-    await sleep(700);
+    await sleep(600);
   }
 
-  if (!savedUrl) {
+  if (!savedUrl || stopRequested) {
     return { tabId: tab.id, resolved: false };
   }
 
@@ -1298,53 +1323,85 @@ async function navigateTabToMySaved(): Promise<{
   ) {
     await chrome.tabs.update(tab.id, { url: savedUrl, active: true });
     await waitForTabComplete(tab.id);
-    await sleep(1500);
+    await sleep(1200);
   }
 
   return { tabId: tab.id, resolved: true };
 }
 
 async function openSavedAndStartSync(): Promise<void> {
-  await setSyncState({
-    status: "running",
-    lastError: null,
-    statusMessage: "Opening your Instagram Saved tab...",
-  });
+  if (syncLoopActive || navigationActive) return;
+  navigationActive = true;
+  stopRequested = false;
 
-  const nav = await navigateTabToMySaved();
-  if (!nav) {
+  try {
     await setSyncState({
-      status: "error",
-      lastError: "Could not open an Instagram tab.",
-      statusMessage: "Failed to open Instagram.",
+      status: "running",
+      lastError: null,
+      statusMessage: "Opening your Instagram Saved tab...",
     });
-    return;
-  }
 
-  if (!nav.resolved) {
-    await setSyncState({
-      status: "error",
-      lastError:
-        "Could not detect your Instagram username. Log into Instagram, open your profile → Saved tab, and click Sync again.",
-      statusMessage: "Please log into Instagram and open your Saved tab.",
-    });
-    return;
-  }
-
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const context = await ensureContentScriptAndGetContext(nav.tabId);
-    if (
-      context &&
-      (!context.isLoggedIn ||
-        context.isBlockedOrRateLimited ||
-        context.isOnSavedPage)
-    ) {
-      break;
+    const nav = await navigateTabToMySaved();
+    if (stopRequested) {
+      await setSyncState({
+        status: "stopped",
+        statusMessage: "Sync stopped by user.",
+      });
+      return;
     }
-    await sleep(800);
-  }
 
-  await runPass1Sync();
+    if (!nav) {
+      await setSyncState({
+        status: "error",
+        lastError: "Could not open an Instagram tab.",
+        statusMessage: "Failed to open Instagram.",
+      });
+      return;
+    }
+
+    if (!nav.resolved) {
+      await setSyncState({
+        status: "error",
+        lastError:
+          "Could not detect your Instagram username. Log into Instagram, open your profile → Saved tab, and click Sync again.",
+        statusMessage: "Please log into Instagram and open your Saved tab.",
+      });
+      return;
+    }
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (stopRequested) {
+        await setSyncState({
+          status: "stopped",
+          statusMessage: "Sync stopped by user.",
+        });
+        return;
+      }
+      const context = await ensureContentScriptAndGetContext(nav.tabId);
+      if (
+        context &&
+        (!context.isLoggedIn ||
+          context.isBlockedOrRateLimited ||
+          context.isOnSavedPage)
+      ) {
+        break;
+      }
+      await sleep(600);
+    }
+
+    if (stopRequested) {
+      await setSyncState({
+        status: "stopped",
+        statusMessage: "Sync stopped by user.",
+      });
+      return;
+    }
+
+    navigationActive = false;
+    await runPass1Sync();
+  } finally {
+    navigationActive = false;
+  }
 }
 
 type PopupMessage =
@@ -1445,10 +1502,20 @@ chrome.runtime.onMessage.addListener(
           }
           case "STOP_SYNC": {
             stopRequested = true;
+            wakeAllSleepWaiters();
+            if (!syncLoopActive && !navigationActive) {
+              const state = await setSyncState((prev) => ({
+                ...prev,
+                status: "stopped",
+                statusMessage: "Sync stopped.",
+              }));
+              sendResponse({ ok: true, state });
+              break;
+            }
             const state = await setSyncState((prev) => ({
               ...prev,
               status: prev.status === "running" ? "stopping" : prev.status,
-              statusMessage: "Stopping sync after current step...",
+              statusMessage: "Stopping sync immediately...",
             }));
             sendResponse({ ok: true, state });
             break;
