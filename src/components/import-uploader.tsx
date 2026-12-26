@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -16,6 +16,7 @@ import {
   Square,
   FileText,
   ArrowRight,
+  RefreshCw,
 } from "lucide-react";
 import {
   launchNativeInstagramSync,
@@ -38,12 +39,101 @@ export function ImportUploader() {
   const isNativeApp = useIsCapacitorNativeApp();
   const [nativeSyncing, setNativeSyncing] = useState(false);
   const [nativeSyncMsg, setNativeSyncMsg] = useState<string | null>(null);
+  const [extensionVersion, setExtensionVersion] = useState<string | null>(null);
+  const [extensionSyncing, setExtensionSyncing] = useState(false);
+  const [extensionSyncMsg, setExtensionSyncMsg] = useState<string | null>(null);
   const stopAutoRef = useRef(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const [autoProgress, setAutoProgress] = useState<AutoPipelineProgress | null>(
     null
   );
   const [autoError, setAutoError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isNativeApp) return;
+
+    function onMessage(event: MessageEvent) {
+      if (event.source !== window || event.origin !== window.location.origin) {
+        return;
+      }
+      const data = event.data as { type?: string; version?: string } | null;
+      if (data?.type === "SECOND_BRAIN_PONG") {
+        setExtensionVersion(data.version ?? "installed");
+      }
+    }
+
+    window.addEventListener("message", onMessage);
+    window.postMessage({ type: "SECOND_BRAIN_PING" }, window.location.origin);
+    return () => window.removeEventListener("message", onMessage);
+  }, [isNativeApp]);
+
+  async function handleExtensionInstagramSync() {
+    if (extensionSyncing) return;
+    setExtensionSyncing(true);
+    setExtensionSyncMsg("Connecting to Second Brain extension...");
+
+    try {
+      const ack = await new Promise<{ ok: boolean; error?: string | null } | null>(
+        (resolve) => {
+          let done = false;
+          const finish = (
+            val: { ok: boolean; error?: string | null } | null
+          ) => {
+            if (done) return;
+            done = true;
+            window.removeEventListener("message", onAck);
+            clearTimeout(timer);
+            resolve(val);
+          };
+
+          function onAck(event: MessageEvent) {
+            if (
+              event.source !== window ||
+              event.origin !== window.location.origin
+            ) {
+              return;
+            }
+            const data = event.data as {
+              type?: string;
+              ok?: boolean;
+              error?: string | null;
+            } | null;
+            if (data?.type === "SECOND_BRAIN_IG_SYNC_ACK") {
+              finish({ ok: Boolean(data.ok), error: data.error ?? null });
+            }
+          }
+
+          const timer = setTimeout(() => finish(null), 500);
+          window.addEventListener("message", onAck);
+          window.postMessage(
+            { type: "SECOND_BRAIN_OPEN_IG_SYNC" },
+            window.location.origin
+          );
+        }
+      );
+
+      if (ack?.ok) {
+        setExtensionSyncMsg(
+          "Opened Instagram Saved and started extension sync automatically."
+        );
+      } else if (ack) {
+        setExtensionSyncMsg(
+          ack.error || "Extension could not start Instagram sync."
+        );
+      } else {
+        window.open(
+          "https://www.instagram.com/saved/",
+          "_blank",
+          "noopener,noreferrer"
+        );
+        setExtensionSyncMsg(
+          "Opened Instagram Saved. Install or reload the Second Brain Chrome extension and pair it in Settings to auto-sync."
+        );
+      }
+    } finally {
+      setExtensionSyncing(false);
+    }
+  }
 
   async function triggerAutoPipeline() {
     if (autoRunning) return;
@@ -246,18 +336,46 @@ export function ImportUploader() {
           ) : null}
         </div>
       ) : (
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs text-zinc-600 flex items-start gap-2.5">
-          <Smartphone className="h-4 w-4 text-zinc-500 shrink-0 mt-0.5" />
-          <div>
-            <span className="font-medium text-zinc-800">
-              Running in Browser / PWA mode:
-            </span>{" "}
-            The embedded Instagram WebView sync button only activates inside the
-            compiled Capacitor Android APK (not Chrome PWA WebAPKs). Here on web
-            or PWA, use <strong>Quick Save URLs</strong> below,{" "}
-            <strong>Share → Second Brain</strong>, or upload your{" "}
-            <strong>Instagram JSON export</strong>.
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white shrink-0">
+                <RefreshCw className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-zinc-900">
+                    Instagram Saved Sync
+                  </h2>
+                  {extensionVersion ? (
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800">
+                      Extension v{extensionVersion} ready
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-xs text-zinc-600">
+                  Redirects to your Instagram Saved section and triggers the
+                  Second Brain Chrome extension sync automatically.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={extensionSyncing}
+              onClick={handleExtensionInstagramSync}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${extensionSyncing ? "animate-spin" : ""}`}
+              />
+              <span>
+                {extensionSyncing ? "Opening & Syncing..." : "Sync Instagram Saved"}
+              </span>
+            </button>
           </div>
+          {extensionSyncMsg ? (
+            <p className="text-xs text-indigo-900">{extensionSyncMsg}</p>
+          ) : null}
         </div>
       )}
 

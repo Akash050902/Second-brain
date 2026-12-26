@@ -4,6 +4,7 @@ const entryPoints = [
   "extension/background.ts",
   "extension/content.ts",
   "extension/popup.ts",
+  "extension/app-bridge.ts",
 ];
 
 await esbuild.build({

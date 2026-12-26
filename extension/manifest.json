@@ -15,7 +15,10 @@
     "https://old.reddit.com/*",
     "https://www.linkedin.com/*",
     "http://localhost:3000/*",
-    "http://127.0.0.1:3000/*"
+    "http://127.0.0.1:3000/*",
+    "https://second-brain-six-beta.vercel.app/*",
+    "https://second-brain-akash050902s-projects.vercel.app/*",
+    "https://second-brain-git-main-akash050902s-projects.vercel.app/*"
   ],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
@@ -35,6 +38,17 @@
         "https://www.linkedin.com/*"
       ],
       "js": ["dist/content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://second-brain-six-beta.vercel.app/*",
+        "https://second-brain-akash050902s-projects.vercel.app/*",
+        "https://second-brain-git-main-akash050902s-projects.vercel.app/*",
+        "http://localhost:3000/*",
+        "http://127.0.0.1:3000/*"
+      ],
+      "js": ["dist/app-bridge.js"],
       "run_at": "document_idle"
     }
   ],

@@ -1218,12 +1218,81 @@ async function saveCurrentActiveTabPost(collectionOverride?: string): Promise<{
   return { ok: false, message: "Post could not be ingested." };
 }
 
+async function waitForTabComplete(
+  tabId: number,
+  timeoutMs = 20000
+): Promise<void> {
+  const existing = await chrome.tabs.get(tabId).catch(() => null);
+  if (existing?.status === "complete") return;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      clearTimeout(timer);
+      resolve();
+    };
+    const onUpdated = (
+      updatedId: number,
+      changeInfo: { status?: string }
+    ) => {
+      if (updatedId === tabId && changeInfo.status === "complete") {
+        finish();
+      }
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+  });
+}
+
+async function openSavedAndStartSync(): Promise<void> {
+  const savedUrl = "https://www.instagram.com/saved/";
+  const existingTab = await findActiveInstagramTab();
+  const tab = existingTab?.id
+    ? await chrome.tabs.update(existingTab.id, { url: savedUrl, active: true })
+    : await chrome.tabs.create({ url: savedUrl, active: true });
+
+  if (!tab?.id) return;
+
+  if (typeof tab.windowId === "number") {
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  }
+
+  await setSyncState({
+    status: "running",
+    lastError: null,
+    statusMessage: "Opening Instagram Saved page...",
+  });
+
+  await waitForTabComplete(tab.id);
+  // Allow Instagram's SPA router to resolve /saved/ -> /{username}/saved/ and hydrate.
+  await sleep(1600);
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const context = await ensureContentScriptAndGetContext(tab.id);
+    if (
+      context &&
+      (!context.isLoggedIn ||
+        context.isBlockedOrRateLimited ||
+        context.isOnSavedPage)
+    ) {
+      break;
+    }
+    await sleep(800);
+  }
+
+  await runPass1Sync();
+}
+
 type PopupMessage =
   | { type: "GET_CONFIG" }
   | { type: "SAVE_CONFIG"; appUrl?: string; pairingToken?: string }
   | { type: "GET_SYNC_STATUS" }
   | { type: "SAVE_CURRENT_TAB_POST"; collection?: string }
   | { type: "OPEN_SAVED_PAGE" }
+  | { type: "OPEN_SAVED_AND_START_SYNC"; appUrl?: string }
   | { type: "START_SYNC" }
   | { type: "START_PASS2" }
   | { type: "STOP_SYNC" }
@@ -1290,6 +1359,20 @@ chrome.runtime.onMessage.addListener(
             } else {
               await chrome.tabs.create({ url: savedUrl, active: true });
             }
+            sendResponse({ ok: true });
+            break;
+          }
+          case "OPEN_SAVED_AND_START_SYNC": {
+            if (message.appUrl) {
+              const currentConfig = await getConfig();
+              if (
+                currentConfig.appUrl === DEFAULT_APP_URL &&
+                normalizeAppUrl(message.appUrl) !== DEFAULT_APP_URL
+              ) {
+                await saveConfig({ appUrl: message.appUrl });
+              }
+            }
+            void openSavedAndStartSync();
             sendResponse({ ok: true });
             break;
           }
