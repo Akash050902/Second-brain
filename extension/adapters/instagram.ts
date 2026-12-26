@@ -743,6 +743,62 @@ function parseMetaFallback(
   };
 }
 
+const RESERVED_IG_ROUTES = new Set([
+  "explore",
+  "reels",
+  "direct",
+  "saved",
+  "accounts",
+  "stories",
+  "p",
+  "reel",
+  "tv",
+  "create",
+  "notifications",
+  "about",
+  "legal",
+  "privacy",
+  "terms",
+  "nametag",
+  "session",
+  "challenge",
+]);
+
+function extractProfileUsernameFromHref(href: string): string | null {
+  const m = href.match(/^\/([A-Za-z0-9._]+)\/?(?:\?.*)?$/);
+  if (!m?.[1]) return null;
+  if (RESERVED_IG_ROUTES.has(m[1].toLowerCase())) return null;
+  return m[1];
+}
+
+export function findProfileUsernameOnDom(): string | null {
+  const navLinks = Array.from(
+    document.querySelectorAll<HTMLAnchorElement>('nav a[href^="/"], a[href^="/"]')
+  );
+
+  for (const a of navLinks) {
+    const href = a.getAttribute("href") || "";
+    const username = extractProfileUsernameFromHref(href);
+    if (!username) continue;
+
+    const text = (a.textContent || "").trim().toLowerCase();
+    const aria = (a.getAttribute("aria-label") || "").trim().toLowerCase();
+    const hasProfileImg = Boolean(a.querySelector('img[alt*="profile" i]'));
+    const hasProfileLabel = Boolean(a.querySelector('[aria-label*="profile" i]'));
+
+    if (
+      text === "profile" ||
+      aria === "profile" ||
+      hasProfileImg ||
+      hasProfileLabel
+    ) {
+      return username;
+    }
+  }
+
+  return null;
+}
+
 export async function resolveMyInstagramSavedUrl(): Promise<string | null> {
   const origin = window.location.origin || INSTAGRAM_ORIGIN;
   const pathname = window.location.pathname || "/";
@@ -762,6 +818,11 @@ export async function resolveMyInstagramSavedUrl(): Promise<string | null> {
   if (savedTabLink) {
     const href = savedTabLink.getAttribute("href")!;
     return new URL(href, origin).toString();
+  }
+
+  const domUsername = findProfileUsernameOnDom();
+  if (domUsername) {
+    return `${origin}/${encodeURIComponent(domUsername)}/saved/`;
   }
 
   const headers: Record<string, string> = {
@@ -819,34 +880,6 @@ export async function resolveMyInstagramSavedUrl(): Promise<string | null> {
       }
     } catch {
       // ignore
-    }
-  }
-
-  if (!username) {
-    const reserved = new Set([
-      "explore",
-      "reels",
-      "direct",
-      "saved",
-      "accounts",
-      "stories",
-      "p",
-      "reel",
-      "tv",
-      "create",
-      "notifications",
-    ]);
-    const links = Array.from(
-      document.querySelectorAll<HTMLAnchorElement>('a[href^="/"]')
-    );
-    for (const a of links) {
-      const img = a.querySelector('img[alt*="profile picture"]');
-      const href = a.getAttribute("href") || "";
-      const m = href.match(/^\/([A-Za-z0-9._]+)\/?$/);
-      if (img && m?.[1] && !reserved.has(m[1].toLowerCase())) {
-        username = m[1];
-        break;
-      }
     }
   }
 
