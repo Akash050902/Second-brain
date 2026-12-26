@@ -743,6 +743,120 @@ function parseMetaFallback(
   };
 }
 
+export async function resolveMyInstagramSavedUrl(): Promise<string | null> {
+  const origin = window.location.origin || INSTAGRAM_ORIGIN;
+  const pathname = window.location.pathname || "/";
+  if (
+    /^\/[^/]+\/saved(?:\/|$)/i.test(pathname) &&
+    !/^\/saved(?:\/|$)/i.test(pathname)
+  ) {
+    return window.location.href;
+  }
+
+  const savedTabLink = Array.from(
+    document.querySelectorAll<HTMLAnchorElement>('a[href*="/saved"]')
+  ).find((a) => {
+    const h = a.getAttribute("href") || "";
+    return /^\/[^/]+\/saved(\/.*)?$/i.test(h) && !/^\/saved/i.test(h);
+  });
+  if (savedTabLink) {
+    const href = savedTabLink.getAttribute("href")!;
+    return new URL(href, origin).toString();
+  }
+
+  const headers: Record<string, string> = {
+    "x-ig-app-id": "936619743392459",
+    "x-requested-with": "XMLHttpRequest",
+  };
+  const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+  if (csrfMatch?.[1]) {
+    headers["x-csrftoken"] = decodeURIComponent(csrfMatch[1]);
+  }
+
+  let username: string | null = null;
+  const uidMatch = document.cookie.match(/(?:^|;\s*)ds_user_id=([^;]+)/);
+  const uid = uidMatch?.[1] ? decodeURIComponent(uidMatch[1]) : "";
+  if (uid) {
+    try {
+      const r = await fetch(
+        `${origin}/api/v1/users/${encodeURIComponent(uid)}/info/`,
+        { credentials: "include", headers }
+      );
+      if (r.ok) {
+        const j = (await r.json()) as { user?: { username?: string } };
+        if (j?.user?.username) username = String(j.user.username);
+      }
+    } catch {
+      // ignore and try next fallback
+    }
+  }
+
+  if (!username) {
+    try {
+      const r = await fetch(`${origin}/api/v1/accounts/current_user/?edit=true`, {
+        credentials: "include",
+        headers,
+      });
+      if (r.ok) {
+        const j = (await r.json()) as {
+          form_data?: { username?: string };
+          user?: { username?: string };
+        };
+        username = j?.form_data?.username ?? j?.user?.username ?? null;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!username) {
+    try {
+      const vm = document.body.innerHTML.match(
+        /"viewer"\s*:\s*\{[^}]*"username"\s*:\s*"([A-Za-z0-9._]+)"/
+      );
+      if (vm?.[1] && vm[1].toLowerCase() !== "saved") {
+        username = vm[1];
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!username) {
+    const reserved = new Set([
+      "explore",
+      "reels",
+      "direct",
+      "saved",
+      "accounts",
+      "stories",
+      "p",
+      "reel",
+      "tv",
+      "create",
+      "notifications",
+    ]);
+    const links = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>('a[href^="/"]')
+    );
+    for (const a of links) {
+      const img = a.querySelector('img[alt*="profile picture"]');
+      const href = a.getAttribute("href") || "";
+      const m = href.match(/^\/([A-Za-z0-9._]+)\/?$/);
+      if (img && m?.[1] && !reserved.has(m[1].toLowerCase())) {
+        username = m[1];
+        break;
+      }
+    }
+  }
+
+  if (username && username.toLowerCase() !== "saved") {
+    return `${origin}/${encodeURIComponent(username)}/saved/`;
+  }
+
+  return null;
+}
+
 export const instagramAdapter: PlatformAdapter = {
   platform: "instagram",
 
@@ -767,7 +881,9 @@ export const instagramAdapter: PlatformAdapter = {
 
     const authCheck = checkLoginAndChallengeState();
     const pathname = window.location.pathname.toLowerCase();
-    const isOnSavedPage = /^\/(?:[^/]+\/)?saved(?:\/|$)/.test(pathname);
+    const isOnSavedPage =
+      /^\/[^/]+\/saved(?:\/|$)/.test(pathname) &&
+      !/^\/saved(?:\/|$)/.test(pathname);
 
     return {
       supportedHost: true,

@@ -956,24 +956,72 @@
       chrome.tabs.onUpdated.addListener(onUpdated);
     });
   }
-  async function openSavedAndStartSync() {
-    const savedUrl = "https://www.instagram.com/saved/";
+  async function resolveSavedUrlOnTab(tabId) {
+    try {
+      await ensureContentScriptAndGetContext(tabId);
+      const res = await chrome.tabs.sendMessage(tabId, {
+        type: "RESOLVE_SAVED_URL"
+      });
+      return res?.savedUrl ?? null;
+    } catch {
+      return null;
+    }
+  }
+  async function navigateTabToMySaved() {
     const existingTab = await findActiveInstagramTab();
-    const tab = existingTab?.id ? await chrome.tabs.update(existingTab.id, { url: savedUrl, active: true }) : await chrome.tabs.create({ url: savedUrl, active: true });
-    if (!tab?.id) return;
+    const tab = existingTab?.id ? await chrome.tabs.update(existingTab.id, { active: true }) : await chrome.tabs.create({
+      url: "https://www.instagram.com/",
+      active: true
+    });
+    if (!tab?.id) return null;
     if (typeof tab.windowId === "number") {
       await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {
       });
     }
+    await waitForTabComplete(tab.id);
+    await sleep(1e3);
+    let savedUrl = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      savedUrl = await resolveSavedUrlOnTab(tab.id);
+      if (savedUrl) break;
+      await sleep(700);
+    }
+    if (!savedUrl) {
+      return { tabId: tab.id, resolved: false };
+    }
+    const currentTab = await chrome.tabs.get(tab.id).catch(() => null);
+    if (!currentTab?.url || currentTab.url.replace(/\/+$/, "") !== savedUrl.replace(/\/+$/, "")) {
+      await chrome.tabs.update(tab.id, { url: savedUrl, active: true });
+      await waitForTabComplete(tab.id);
+      await sleep(1500);
+    }
+    return { tabId: tab.id, resolved: true };
+  }
+  async function openSavedAndStartSync() {
     await setSyncState({
       status: "running",
       lastError: null,
-      statusMessage: "Opening Instagram Saved page..."
+      statusMessage: "Opening your Instagram Saved tab..."
     });
-    await waitForTabComplete(tab.id);
-    await sleep(1600);
+    const nav = await navigateTabToMySaved();
+    if (!nav) {
+      await setSyncState({
+        status: "error",
+        lastError: "Could not open an Instagram tab.",
+        statusMessage: "Failed to open Instagram."
+      });
+      return;
+    }
+    if (!nav.resolved) {
+      await setSyncState({
+        status: "error",
+        lastError: "Could not detect your Instagram username. Log into Instagram, open your profile \u2192 Saved tab, and click Sync again.",
+        statusMessage: "Please log into Instagram and open your Saved tab."
+      });
+      return;
+    }
     for (let attempt = 0; attempt < 6; attempt++) {
-      const context = await ensureContentScriptAndGetContext(tab.id);
+      const context = await ensureContentScriptAndGetContext(nav.tabId);
       if (context && (!context.isLoggedIn || context.isBlockedOrRateLimited || context.isOnSavedPage)) {
         break;
       }
@@ -1024,13 +1072,7 @@
               break;
             }
             case "OPEN_SAVED_PAGE": {
-              const tab = await findActiveInstagramTab();
-              const savedUrl = "https://www.instagram.com/saved/";
-              if (tab?.id) {
-                await chrome.tabs.update(tab.id, { url: savedUrl, active: true });
-              } else {
-                await chrome.tabs.create({ url: savedUrl, active: true });
-              }
+              void navigateTabToMySaved();
               sendResponse({ ok: true });
               break;
             }

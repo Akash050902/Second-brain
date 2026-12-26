@@ -122,12 +122,12 @@ export function ImportUploader() {
         );
       } else {
         window.open(
-          "https://www.instagram.com/saved/",
+          "https://www.instagram.com/",
           "_blank",
           "noopener,noreferrer"
         );
         setExtensionSyncMsg(
-          "Opened Instagram Saved. Install or reload the Second Brain Chrome extension and pair it in Settings to auto-sync."
+          "Opened Instagram. Install or reload the Second Brain Chrome extension and pair it in Settings so it can navigate to your Saved tab and auto-sync."
         );
       }
     } finally {

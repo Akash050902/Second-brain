@@ -1,4 +1,7 @@
-import { instagramAdapter } from "./adapters/instagram";
+import {
+  instagramAdapter,
+  resolveMyInstagramSavedUrl,
+} from "./adapters/instagram";
 import { extractCurrentLinkedInPost } from "./adapters/linkedin";
 import { extractCurrentRedditPost } from "./adapters/reddit";
 import type { Pass1StepResult, SinglePostCaptureResult } from "./adapters/types";
@@ -7,6 +10,7 @@ import { extractCurrentYouTubePost } from "./adapters/youtube";
 
 type ContentRequest =
   | { type: "GET_PAGE_CONTEXT" }
+  | { type: "RESOLVE_SAVED_URL" }
   | { type: "PASS1_EXTRACT_AND_SCROLL"; scroll: boolean }
   | { type: "PASS2_FETCH_DETAIL"; url: string; shortcode: string }
   | { type: "CAPTURE_CURRENT_POST" };
@@ -89,6 +93,13 @@ chrome.runtime.onMessage.addListener(
     if (message.type === "GET_PAGE_CONTEXT") {
       sendResponse(instagramAdapter.getPageContext());
       return false;
+    }
+
+    if (message.type === "RESOLVE_SAVED_URL") {
+      void resolveMyInstagramSavedUrl()
+        .then((savedUrl) => sendResponse({ savedUrl }))
+        .catch(() => sendResponse({ savedUrl: null }));
+      return true;
     }
 
     if (message.type === "CAPTURE_CURRENT_POST") {

@@ -495,6 +495,102 @@
       media
     };
   }
+  async function resolveMyInstagramSavedUrl() {
+    const origin = window.location.origin || INSTAGRAM_ORIGIN;
+    const pathname = window.location.pathname || "/";
+    if (/^\/[^/]+\/saved(?:\/|$)/i.test(pathname) && !/^\/saved(?:\/|$)/i.test(pathname)) {
+      return window.location.href;
+    }
+    const savedTabLink = Array.from(
+      document.querySelectorAll('a[href*="/saved"]')
+    ).find((a) => {
+      const h = a.getAttribute("href") || "";
+      return /^\/[^/]+\/saved(\/.*)?$/i.test(h) && !/^\/saved/i.test(h);
+    });
+    if (savedTabLink) {
+      const href = savedTabLink.getAttribute("href");
+      return new URL(href, origin).toString();
+    }
+    const headers = {
+      "x-ig-app-id": "936619743392459",
+      "x-requested-with": "XMLHttpRequest"
+    };
+    const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    if (csrfMatch?.[1]) {
+      headers["x-csrftoken"] = decodeURIComponent(csrfMatch[1]);
+    }
+    let username = null;
+    const uidMatch = document.cookie.match(/(?:^|;\s*)ds_user_id=([^;]+)/);
+    const uid = uidMatch?.[1] ? decodeURIComponent(uidMatch[1]) : "";
+    if (uid) {
+      try {
+        const r = await fetch(
+          `${origin}/api/v1/users/${encodeURIComponent(uid)}/info/`,
+          { credentials: "include", headers }
+        );
+        if (r.ok) {
+          const j = await r.json();
+          if (j?.user?.username) username = String(j.user.username);
+        }
+      } catch {
+      }
+    }
+    if (!username) {
+      try {
+        const r = await fetch(`${origin}/api/v1/accounts/current_user/?edit=true`, {
+          credentials: "include",
+          headers
+        });
+        if (r.ok) {
+          const j = await r.json();
+          username = j?.form_data?.username ?? j?.user?.username ?? null;
+        }
+      } catch {
+      }
+    }
+    if (!username) {
+      try {
+        const vm = document.body.innerHTML.match(
+          /"viewer"\s*:\s*\{[^}]*"username"\s*:\s*"([A-Za-z0-9._]+)"/
+        );
+        if (vm?.[1] && vm[1].toLowerCase() !== "saved") {
+          username = vm[1];
+        }
+      } catch {
+      }
+    }
+    if (!username) {
+      const reserved = /* @__PURE__ */ new Set([
+        "explore",
+        "reels",
+        "direct",
+        "saved",
+        "accounts",
+        "stories",
+        "p",
+        "reel",
+        "tv",
+        "create",
+        "notifications"
+      ]);
+      const links = Array.from(
+        document.querySelectorAll('a[href^="/"]')
+      );
+      for (const a of links) {
+        const img = a.querySelector('img[alt*="profile picture"]');
+        const href = a.getAttribute("href") || "";
+        const m = href.match(/^\/([A-Za-z0-9._]+)\/?$/);
+        if (img && m?.[1] && !reserved.has(m[1].toLowerCase())) {
+          username = m[1];
+          break;
+        }
+      }
+    }
+    if (username && username.toLowerCase() !== "saved") {
+      return `${origin}/${encodeURIComponent(username)}/saved/`;
+    }
+    return null;
+  }
   var instagramAdapter = {
     platform: "instagram",
     getPageContext() {
@@ -515,7 +611,7 @@
       }
       const authCheck = checkLoginAndChallengeState();
       const pathname = window.location.pathname.toLowerCase();
-      const isOnSavedPage = /^\/(?:[^/]+\/)?saved(?:\/|$)/.test(pathname);
+      const isOnSavedPage = /^\/[^/]+\/saved(?:\/|$)/.test(pathname) && !/^\/saved(?:\/|$)/.test(pathname);
       return {
         supportedHost: true,
         isOnSavedPage,
@@ -1148,6 +1244,10 @@ ${transcriptSegments.join(" ")}` : "";
       if (message.type === "GET_PAGE_CONTEXT") {
         sendResponse(instagramAdapter.getPageContext());
         return false;
+      }
+      if (message.type === "RESOLVE_SAVED_URL") {
+        void resolveMyInstagramSavedUrl().then((savedUrl) => sendResponse({ savedUrl })).catch(() => sendResponse({ savedUrl: null }));
+        return true;
       }
       if (message.type === "CAPTURE_CURRENT_POST") {
         void captureCurrentTabPost().then((res) => sendResponse(res)).catch(
